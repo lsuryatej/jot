@@ -132,4 +132,14 @@ func runNoteExporterTests() {
               "summary for a text-only export")
         equal(listing(dest), ["Just words.md"], "no Attachments directory created")
     }
+
+    suite("file names read past inline images") {
+        let screenshotFirst = Note(text: "![320](Attachments/1F2E.png)\nMeeting notes\nmore")
+        equal(NoteExporter.fileName(for: screenshotFirst, taken: []), "Meeting notes.md", "the first line of words names the file")
+        let inline = Note(text: "Plan ![200](Attachments/A.png) for Q3")
+        equal(NoteExporter.fileName(for: inline, taken: []), "Plan for Q3.md", "image markup inside a line is dropped, spacing collapsed")
+        let onlyImage = Note(text: "![320](Attachments/1F2E.png)")
+        equal(NoteExporter.fileName(for: onlyImage, taken: []), "Image.md", "a note that is only an image is named Image")
+        equal(NoteExporter.fileName(for: Note(text: "# Heading\nbody"), taken: []), "Heading.md", "headings still strip their hashes")
+    }
 }

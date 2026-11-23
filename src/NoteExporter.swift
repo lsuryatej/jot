@@ -35,7 +35,7 @@ enum NoteExporter {
     /// case-insensitive: "Todo.md" and "todo.md" are the same file there, and
     /// treating them as different would overwrite one with the other.
     static func fileName(for note: Note, taken: Set<String>) -> String {
-        let base = sanitizedBaseName(note.title)
+        let base = sanitizedBaseName(exportTitle(for: note))
         let lowered = Set(taken.map { $0.lowercased() })
         var candidate = "\(base).\(fileExtension)"
         var counter = 2
@@ -44,6 +44,27 @@ enum NoteExporter {
             counter += 1
         }
         return candidate
+    }
+
+    /// `Note.title`, but read past inline images: a note that starts with a
+    /// pasted screenshot used to export as `![320](Attachments-<uuid>.png).md`.
+    /// Image markdown is removed line by line before the title is taken, so
+    /// the first line of actual words names the file. A note that is only
+    /// images is named "Image".
+    static func exportTitle(for note: Note) -> String {
+        let withoutImages = note.text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                var stripped = String(line) as NSString
+                for reference in Attachments.references(in: String(line)).reversed() {
+                    stripped = stripped.replacingCharacters(in: reference.range, with: "") as NSString
+                }
+                return stripped as String
+            }
+            .joined(separator: "\n")
+        let title = Note(text: withoutImages).title
+        if title == "Untitled note", !Attachments.references(in: note.text).isEmpty { return "Image" }
+        return title
     }
 
     /// The title, made safe to use as a file name on macOS and on the places

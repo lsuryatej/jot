@@ -48,6 +48,7 @@ OUT="$(mktemp -d)/NotesManagerTests"
     src/Trash.swift \
     src/ClipboardCollector.swift \
     src/URLCommand.swift \
+    src/NetworkDisclosure.swift \
     src/NoteExporter.swift \
     src/ExtensionPrelude.swift \
     src/ExtensionHost.swift \
@@ -127,6 +128,8 @@ OUT="$(mktemp -d)/NotesManagerTests"
     tests/ExtensionHostTests.swift \
     tests/MathAggregateTests.swift \
     tests/LongNoteTests.swift \
+    tests/NetworkDisclosureTests.swift \
+    tests/BackupRestoreTests.swift \
     tests/main.swift \
     -o "$OUT"
 

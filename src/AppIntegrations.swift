@@ -30,6 +30,7 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
 
     private var cancellables: Set<AnyCancellable> = []
     private let recentlyDeletedMenu = NSMenu(title: "Recently Deleted")
+    private let backupsMenu = NSMenu(title: "Restore from Backup")
 
     static var extensionsDirectory: URL {
         NoteStore.defaultFileURL().deletingLastPathComponent()
@@ -102,6 +103,10 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             recentlyDeletedMenu.delegate = self
             deleted.submenu = recentlyDeletedMenu
             items.append(deleted)
+            let backups = NSMenuItem(title: "Restore from Backup", action: nil, keyEquivalent: "")
+            backupsMenu.delegate = self
+            backups.submenu = backupsMenu
+            items.append(backups)
             for (offset, item) in items.enumerated() {
                 if item.action != nil { item.target = self }
                 file.insertItem(item, at: insertAt + offset)
@@ -121,6 +126,7 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
 
     /// Rebuilt every time it opens, so it always reflects the trash as it is.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === backupsMenu { rebuildBackupsMenu(); return }
         guard menu === recentlyDeletedMenu else { return }
         menu.removeAllItems()
         let items = notesManager.trashedNotes
@@ -150,6 +156,49 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
         let emptyItem = NSMenuItem(title: "Empty Recently Deleted…", action: #selector(emptyTrash(_:)), keyEquivalent: "")
         emptyItem.target = self
         menu.addItem(emptyItem)
+    }
+
+    private func rebuildBackupsMenu() {
+        backupsMenu.removeAllItems()
+        let backups = notesManager.availableBackups()
+        guard !backups.isEmpty else {
+            let none = NSMenuItem(title: "No Backups Yet", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            backupsMenu.addItem(none)
+            return
+        }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        for backup in backups.prefix(15) {
+            let count = "\(backup.noteCount) note\(backup.noteCount == 1 ? "" : "s")"
+            let title = backup.isPreRestore
+                ? "\(formatter.string(from: backup.date)) — before a restore, \(count)"
+                : "\(formatter.string(from: backup.date)) — \(count)"
+            let item = NSMenuItem(title: title, action: #selector(restoreBackup(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = backup.url
+            backupsMenu.addItem(item)
+        }
+    }
+
+    @objc private func restoreBackup(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let backup = notesManager.availableBackups().first(where: { $0.url == url })
+        else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Restore notes from this backup?"
+        alert.informativeText = "All current notes are replaced by the \(backup.noteCount) in this backup. Your current notes are saved first and appear in this menu as \"before a restore\", so you can switch back. Recently Deleted is not affected."
+        alert.addButton(withTitle: "Restore")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if notesManager.restoreBackup(backup) {
+            showInterface()
+            toast("Restored \(backup.noteCount) note\(backup.noteCount == 1 ? "" : "s") from backup")
+        } else {
+            toast("That backup couldn't be read")
+        }
     }
 
     @objc private func restoreTrashed(_ sender: NSMenuItem) {

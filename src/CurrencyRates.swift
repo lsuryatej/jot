@@ -46,7 +46,7 @@ enum CurrencyRates {
 
     // jsDelivr first; the maintainer's own Cloudflare Pages mirror as a
     // fallback, since both are free and neither guarantees uptime alone.
-    private static let sources = [
+    static let sources = [
         URL(string: "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json")!,
         URL(string: "https://latest.currency-api.pages.dev/v1/currencies/usd.json")!,
     ]

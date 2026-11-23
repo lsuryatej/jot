@@ -67,6 +67,8 @@ runNoteExporterTests()
 runExtensionHostTests()
 runMathAggregateTests()
 runLongNoteTests()
+runNetworkDisclosureTests()
+runBackupRestoreTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {

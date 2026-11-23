@@ -938,6 +938,24 @@ final class NotesManager: ObservableObject {
         return true
     }
 
+    /// Dated copies in `Backups/` that can be restored, newest first.
+    func availableBackups() -> [NoteStore.Backup] { store.backups() }
+
+    /// Replaces every note with `backup`'s, after saving the current notes as
+    /// a pre-restore backup (so this is undoable from the same list). Running
+    /// timers and reminders belong to notes that may no longer exist, so they
+    /// are cleared, the same as deleting those notes would.
+    @discardableResult
+    func restoreBackup(_ backup: NoteStore.Backup) -> Bool {
+        pendingSave?.cancel()
+        guard let restored = try? store.restore(backup, replacing: notes) else { return false }
+        for note in notes { forgetTimerState(for: note.id) }
+        notes = restored
+        currentIndex = max(0, notes.count - 1)
+        flush()
+        return true
+    }
+
     /// Permanently removes everything in Recently Deleted.
     func emptyTrash() {
         trashedNotes = []

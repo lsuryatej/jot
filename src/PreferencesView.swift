@@ -521,7 +521,7 @@ struct SettingsPaneView: View {
         Form {
             Section("Network") {
                 Toggle("Fetch live currency exchange rates", isOn: $settings.fetchesLiveCurrencyRates)
-                Text("Off by default: the only network request this app can make. On, it checks a public rate API once a day; off, conversions use the last cached rate.")
+                Text("Off by default. On, it checks a public rate API once a day; off, conversions use the last cached rate.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -531,6 +531,27 @@ struct SettingsPaneView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("Everything that can reach the network") {
+                ForEach(NetworkDisclosure.all) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(row.feature)
+                            Spacer()
+                            Text(row.hosts.isEmpty ? "no network" : (row.defaultOn == true ? "on by default" : "off by default"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(row.hosts.isEmpty ? row.when : "\(row.hosts.joined(separator: ", ")) · \(row.when.lowercased())")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Sends: \(row.sends)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             Section("Recently Deleted") {
