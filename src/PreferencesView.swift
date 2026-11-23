@@ -52,6 +52,12 @@ extension Notification.Name {
     /// Posted when the text view's "rates off" / "no rates" hint is clicked;
     /// observed by AppDelegate, the one place that owns the settings window.
     static let jotRequestPrivacySettings = Notification.Name("JotRequestPrivacySettings")
+    static let jotOpenExtensionsFolder = Notification.Name("JotOpenExtensionsFolder")
+    /// Run the `::command` on the caret's line (Cmd+Return in the editor).
+    static let jotRunExtensionCommand = Notification.Name("JotRunExtensionCommand")
+    /// Start or stop Collect Clipboard (Shift+Cmd+K, or Esc to stop).
+    static let jotToggleClipboardCollection = Notification.Name("JotToggleClipboardCollection")
+    static let jotStopClipboardCollection = Notification.Name("JotStopClipboardCollection")
     /// Posted by `SystemReminderScheduler` when it discovers notifications
     /// are denied for this app — a `remind` directive was typed, but nothing
     /// will ever actually fire until that's changed in System Settings.
@@ -525,6 +531,27 @@ struct SettingsPaneView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("Recently Deleted") {
+                Picker("Keep deleted notes", selection: $settings.trashRetention) {
+                    ForEach(TrashRetention.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Text("Deleted notes wait in File → Recently Deleted until this runs out, stored locally beside your notes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("Command Extensions") {
+                Toggle("Enable command extensions", isOn: $settings.extensionsEnabled)
+                Text("Runs JavaScript commands you put in the Extensions folder: type ::name on a line and press ⌘Return. Jot ships none and downloads none. Extensions get no network, files or timers, and each run is stopped after one second.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Extensions Folder") {
+                    NotificationCenter.default.post(name: .jotOpenExtensionsFolder, object: nil)
+                }
             }
 
             Section("Apple Notes") {

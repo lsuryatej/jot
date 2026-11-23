@@ -531,6 +531,33 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
 /// The text stays plain markdown on disk. Everything here is presentation and
 /// interaction: the file never holds anything you could not read in `cat`.
 final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManagerDelegate {
+    /// Asked first when Escape reaches the text view. Returning true means it
+    /// was used (Collect Clipboard stopping), so the panel stays open instead
+    /// of Escape's usual job of dismissing it. Set by AppDelegate.
+    static var escapeInterceptor: (() -> Bool)?
+
+    /// Told about every pasteboard write the editor makes (copy, cut, drag,
+    /// the whole-code-block copy), so Collect Clipboard can tell Jot's own
+    /// copies from ones made elsewhere by changeCount, exactly, rather than
+    /// by guessing from which app is frontmost. Set by AppDelegate.
+    static var didWritePasteboard: ((NSPasteboard) -> Void)?
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let wrote = super.writeSelection(to: pboard, types: types)
+        if wrote { Self.didWritePasteboard?(pboard) }
+        return wrote
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if Self.escapeInterceptor?() == true { return }
+        // Not `super`: NSTextView doesn't implement `cancelOperation:`, it
+        // only gets here because NSResponder declares it, so calling up
+        // throws "unrecognized selector" (caught by ./test-ui.sh). Handing it
+        // to the next responder is what AppKit would have done had this
+        // override not existed, so the panel still closes on Escape.
+        _ = nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
+    }
+
     /// Guards the styling pass against re-entering itself through the text
     /// storage delegate.
     private var isStyling = false
@@ -938,6 +965,23 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // note). No window: the headless tests, where the view is the editor.
         let isFocusedEditor = window == nil || window?.firstResponder === self
 
+        // Shift+Cmd+K starts or stops Collect Clipboard. Posted, like the
+        // chords below, because AppDelegate owns the collector and the model.
+        if flags == [.command, .shift], key == "k", isFocusedEditor {
+            NotificationCenter.default.post(name: .jotToggleClipboardCollection, object: nil)
+            return true
+        }
+        // Cmd+Return runs a `::command` line. Claimed only when the caret's
+        // line really is one, so Cmd+Return everywhere else is untouched.
+        if flags == [.command], isFocusedEditor, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+            let ns = string as NSString
+            let line = ns.substring(with: ns.lineRange(for: NSRange(location: min(selectedRange().location, ns.length), length: 0)))
+            if ExtensionHost.parseInvocation(line) != nil {
+                NotificationCenter.default.post(name: .jotRunExtensionCommand, object: self)
+                return true
+            }
+        }
+
         if flags == [.command, .shift], key == "v", isFocusedEditor {
             extractTextFromClipboardImage(nil)
             return true
@@ -1165,6 +1209,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         else { return false }
         pasteboard.clearContents()
         pasteboard.setString(body, forType: .string)
+        Self.didWritePasteboard?(pasteboard)
         return true
     }
 
@@ -2646,18 +2691,19 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // block like every other parser.
         guard let textStorage, !isCodeMode else { mathResults = []; return }
         let ns = textStorage.string as NSString
-        var environment: [String: MathExpression.Value] = [:]
-        var results: [(NSRange, String, Bool)] = []
-
+        var lines: [String] = []
+        var ranges: [NSRange] = []
         ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines]) { line, lineRange, _, _ in
-            guard let line, let node = MathExpression.parse(line) else { return }
-            switch MathExpression.evaluate(node, environment: &environment) {
-            case .success(let value):
-                results.append((lineRange, MathExpression.format(value), false))
-            case .failure(let error):
-                guard let hint = MathExpression.hint(for: error) else { return }
-                results.append((lineRange, hint, true))
-            }
+            lines.append(line ?? "")
+            ranges.append(lineRange)
+        }
+        // One shared document pass (variables, totals, functions), so this
+        // and `Emphasis.showsMathResult` can never disagree about which
+        // lines are math.
+        var results: [(NSRange, String, Bool)] = []
+        for (range, result) in zip(ranges, MathExpression.evaluateLines(lines)) {
+            guard let result else { continue }
+            results.append((range, result.text, result.isHint))
         }
         mathResults = results
     }

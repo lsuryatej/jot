@@ -143,6 +143,13 @@ struct NoteStore {
         }
     }
 
+    /// Where Recently Deleted lives: beside the notes file, so whatever
+    /// redirects the notes (a test's temp file, `JOT_NOTES_FILE`) redirects
+    /// the trash with it. A test store can never write into the real trash.
+    var trashFileURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("trash.json")
+    }
+
     var backupFileURL: URL {
         backupDirectoryURL.appendingPathComponent("notes.backup.json")
     }

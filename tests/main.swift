@@ -59,6 +59,13 @@ runThemeAccentTests()
 runCurrentLineHighlightTests()
 runEdgeStackTests()
 runEdgeTriggerTests()
+runTrashTests()
+runTrashWiringTests()
+runClipboardCollectorTests()
+runURLCommandTests()
+runNoteExporterTests()
+runExtensionHostTests()
+runMathAggregateTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {

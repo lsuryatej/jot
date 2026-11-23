@@ -16,12 +16,24 @@ enum MathExpression {
         case op(String)     // + - * / ^ % ( ) =
         case word(String)   // "to", "of", "on", "off", "in", "as" — and anything
                              // else, which is what lets prose coexist with math
+        /// A built-in function name glued to its opening paren: "sqrt(" is
+        /// one `.call("sqrt")` token, lowercased, and the "(" is consumed with
+        /// it. See `functionNames` for why the paren has to touch the name.
+        case call(String)
     }
 
     static func tokenize(_ line: String) -> [Token] {
         var tokens: [Token] = []
         let scalars = Array(line.unicodeScalars)
         var i = 0
+
+        // One entry per "(" still open, true when that paren belongs to a
+        // function call. A comma only becomes an argument separator when the
+        // innermost open paren is a call's, so "max((1 + 2), 3)" splits at
+        // the outer comma, and every line without a call tokenizes exactly as
+        // it always has: commas outside calls are still dropped as prose
+        // punctuation, which the existing grouping tests depend on.
+        var parenIsCall: [Bool] = []
 
         func isDigit(_ c: Unicode.Scalar) -> Bool { c.properties.numericType == .decimal }
         func isIdentifierStart(_ c: Unicode.Scalar) -> Bool {
@@ -89,6 +101,12 @@ enum MathExpression {
                 var end = i + 1
                 while end < scalars.count, isIdentifierContinuing(scalars[end]) { end += 1 }
                 let word = String(String.UnicodeScalarView(scalars[i..<end]))
+                if Self.functionNames.contains(word.lowercased()), end < scalars.count, scalars[end] == "(" {
+                    tokens.append(.call(word.lowercased()))
+                    parenIsCall.append(true)
+                    i = end + 1
+                    continue
+                }
                 if Self.operatorWords.contains(word.lowercased()) {
                     tokens.append(.word(word.lowercased()))
                 } else {
@@ -99,7 +117,26 @@ enum MathExpression {
             }
 
             if "+-*/^()=".unicodeScalars.contains(c) {
+                if c == "(" { parenIsCall.append(false) }
+                if c == ")", !parenIsCall.isEmpty { parenIsCall.removeLast() }
                 tokens.append(.op(String(c)))
+                i += 1
+                continue
+            }
+
+            // Argument separator. The thousands-grouping scan above runs first
+            // and swallows any comma that sits between digits in a clean
+            // three-digit group, so by the time a comma reaches here it is
+            // known not to be grouping. That makes the rule the tokenizer's
+            // existing one rather than a second, competing reading:
+            //   max(1,234)   = 1234  (",234" is a group: one argument)
+            //   max(1, 234)  = 234   (the space breaks the group: two)
+            //   max(1,2)     = 2     (",2" is not a three-digit group: two)
+            //   max(1,2345)  = 2345  (four digits is not a group either)
+            // Grouping wins without a space because "1,234" already means one
+            // thousand two hundred thirty-four everywhere else in a note.
+            if c == ",", parenIsCall.last == true {
+                tokens.append(.op(","))
                 i += 1
                 continue
             }
@@ -114,6 +151,19 @@ enum MathExpression {
     /// Words with grammatical meaning to the parser, lowercase.
     private static let operatorWords: Set<String> = ["to", "of", "on", "off", "in", "as", "plus", "minus"]
 
+    /// Built-in functions, lowercase.
+    ///
+    /// A name only counts as a function when "(" follows it with nothing in
+    /// between, not even a space. Prose is full of these words: "round trip",
+    /// "max effort", "log (see below)", "min (2 people)". Allowing a space
+    /// would turn that last one into a call returning "2 people" in the
+    /// margin, because "2 people" is a number with a unit tag as far as the
+    /// parser knows. Gluing the paren to the name is how people write a call
+    /// on purpose, and nobody writes "max(" by accident. "min" doubles as the
+    /// minutes unit, which this also keeps apart: "5 min" is a unit,
+    /// "min(5, 3)" is a call.
+    static let functionNames: Set<String> = ["sqrt", "abs", "round", "floor", "ceil", "ln", "log", "min", "max"]
+
     // MARK: - AST
 
     indirect enum Node {
@@ -125,6 +175,7 @@ enum MathExpression {
         case percentAdjust(Node, Node, add: Bool) // "50 + 20%", "50 - 20%", "20% on/off 50"
         case convert(Node, to: String)
         case negate(Node)
+        case call(String, [Node])           // "sqrt(16)", "max(1, 7, 3)"
     }
 
     // MARK: - Parsing
@@ -133,7 +184,8 @@ enum MathExpression {
     /// if it starts with a number — "5 apples" does not evaluate. A bare
     /// variable reference ("x" on its own line, previously assigned) is the one
     /// exception: it is a single token but a deliberate lookup, not incidental
-    /// prose, so it is allowed through.
+    /// prose, so it is allowed through. That includes the constant `pi`, which
+    /// is resolved at evaluation time so a variable named pi can shadow it.
     static func parse(_ line: String) -> Node? {
         let tokens = tokenize(line)
         guard !tokens.isEmpty else { return nil }
@@ -348,6 +400,27 @@ enum MathExpression {
                 guard match(.op(")")) else { return nil }
                 return inner
 
+            // call := name"(" conversion ("," conversion)* ")"
+            //
+            // Arguments are full expressions including a unit conversion, so
+            // "max(1 km to m, 900 m)" works. No assignment inside an argument:
+            // "max(x = 3, 2)" defining x as a side effect is not something
+            // anyone means. Counted against the depth limit like any other
+            // paren, since "sqrt(sqrt(sqrt(..." recurses the same way.
+            case .call(let name):
+                guard depth < Self.maxDepth else { return nil }
+                depth += 1
+                defer { depth -= 1 }
+                var arguments: [Node] = []
+                while true {
+                    guard let argument = parseConversion() else { return nil }
+                    arguments.append(argument)
+                    if match(.op(",")) { continue }
+                    guard match(.op(")")) else { return nil }
+                    break
+                }
+                return .call(name, arguments)
+
             default:
                 return nil
             }
@@ -367,6 +440,12 @@ enum MathExpression {
         case currencyRatesUnavailable(CurrencyRates.Availability)
         /// Overflowed to infinity or NaN; shown as nothing rather than `inf`.
         case notFinite
+        /// A function given something it has no answer for: the wrong number
+        /// of arguments, a unit where only a pure number makes sense
+        /// ("sqrt(4 km)" would need km^0.5), or a value outside its domain
+        /// ("sqrt(-1)", "ln(0)"). Blank in the margin, like every error that
+        /// is not about currency rates.
+        case invalidArgument
     }
 
     /// A few failures are worth a word in the margin instead of silence: a
@@ -382,7 +461,7 @@ enum MathExpression {
     }
 
     /// A number, optionally tagged with the unit it is expressed in.
-    struct Value {
+    struct Value: Equatable {
         var amount: Double
         var unit: String?
     }
@@ -401,10 +480,23 @@ enum MathExpression {
             return .success(Value(amount: value, unit: unit))
 
         case .variable(let name):
+            // The environment is checked first, so "pi = 3" followed by
+            // "pi * 2" is 6: whatever the note defined wins over a built-in.
             guard let value = environment[name.lowercased()] else {
+                if name.lowercased() == "pi" { return .success(Value(amount: Double.pi, unit: nil)) }
                 return .failure(.undefinedVariable(name))
             }
             return .success(value)
+
+        case .call(let name, let argumentNodes):
+            var arguments: [Value] = []
+            for argumentNode in argumentNodes {
+                switch evaluate(argumentNode, environment: &environment) {
+                case .success(let value): arguments.append(value)
+                case .failure(let error): return .failure(error)
+                }
+            }
+            return applyFunction(name, arguments)
 
         case .assignment(let name, let valueNode):
             switch evaluate(valueNode, environment: &environment) {
@@ -521,6 +613,307 @@ enum MathExpression {
         case "^": return .success(Value(amount: pow(lhs.amount, rhs.amount), unit: nil))
         default: return .success(Value(amount: 0, unit: nil))
         }
+    }
+
+    // MARK: - Functions
+
+    /// Units through functions follow one rule: a function whose answer is
+    /// the same kind of quantity as its input keeps the unit, and one that
+    /// changes the kind refuses it.
+    ///
+    /// abs, round, floor and ceil return "the same amount, tidied", so
+    /// "round(2.345 km, 1)" is 2.3 km. min and max pick one of their inputs,
+    /// so they keep its unit too, and they line the inputs up first through
+    /// the same `Units.aligned` path `+` uses: "max(1 km, 900 m)" compares
+    /// 1 km against 0.9 km rather than 1 against 900, a currency mix needs the
+    /// same rate `+` would, and incompatible inputs refuse exactly where
+    /// "1 km + 1 kg" does.
+    ///
+    /// sqrt, ln and log of a length is not a length, and this module has no
+    /// way to say "km^0.5", so a unit there is refused rather than silently
+    /// carried onto a number that does not have it.
+    private static func applyFunction(_ name: String, _ arguments: [Value]) -> Result<Value, EvalError> {
+        func single() -> Value? { arguments.count == 1 ? arguments[0] : nil }
+
+        switch name {
+        case "sqrt":
+            guard let x = single(), x.unit == nil, x.amount >= 0 else { return .failure(.invalidArgument) }
+            return .success(Value(amount: x.amount.squareRoot(), unit: nil))
+
+        case "ln", "log":
+            guard let x = single(), x.unit == nil, x.amount > 0 else { return .failure(.invalidArgument) }
+            return .success(Value(amount: name == "ln" ? Foundation.log(x.amount) : log10(x.amount), unit: nil))
+
+        case "abs":
+            guard let x = single() else { return .failure(.invalidArgument) }
+            return .success(Value(amount: Swift.abs(x.amount), unit: x.unit))
+
+        case "floor":
+            guard let x = single() else { return .failure(.invalidArgument) }
+            return .success(Value(amount: x.amount.rounded(.down), unit: x.unit))
+
+        case "ceil":
+            guard let x = single() else { return .failure(.invalidArgument) }
+            return .success(Value(amount: x.amount.rounded(.up), unit: x.unit))
+
+        case "round":
+            guard arguments.count == 1 || arguments.count == 2 else { return .failure(.invalidArgument) }
+            let x = arguments[0]
+            guard arguments.count == 2 else {
+                // Half away from zero, the way people round by hand: 2.5 is 3
+                // and -2.5 is -3. Not banker's rounding, which would surprise.
+                return .success(Value(amount: x.amount.rounded(.toNearestOrAwayFromZero), unit: x.unit))
+            }
+            let digits = arguments[1]
+            // The digit count has to be a plain whole number. A unit on it
+            // ("round(x, 2 km)") or a fraction ("round(x, 1.5)") has no
+            // reading, and a huge one is pointless past double precision.
+            guard digits.unit == nil, digits.amount == digits.amount.rounded(),
+                  Swift.abs(digits.amount) <= 15
+            else { return .failure(.invalidArgument) }
+            return .success(Value(amount: rounded(x.amount, digits: Int(digits.amount)), unit: x.unit))
+
+        case "min", "max":
+            guard var best = arguments.first else { return .failure(.invalidArgument) }
+            for next in arguments.dropFirst() {
+                let unit: String?
+                switch Units.reconcile(best.unit, next.unit) {
+                case .success(let reconciled): unit = reconciled
+                case .failure(let error): return .failure(error)
+                }
+                let aligned: Value
+                switch Units.aligned(best, next) {
+                case .success(let converted): aligned = converted
+                case .failure(let error): return .failure(error)
+                }
+                let takesNext = name == "max" ? aligned.amount > best.amount : aligned.amount < best.amount
+                best = Value(amount: takesNext ? aligned.amount : best.amount, unit: unit)
+            }
+            return .success(best)
+
+        default:
+            return .failure(.invalidArgument)
+        }
+    }
+
+    /// Rounds to `digits` decimal places, half away from zero, on the decimal
+    /// digits the person typed rather than on the binary double.
+    ///
+    /// The double nearest 2.345 is 2.34499999999999997..., so scaling by 100
+    /// and rounding gives 2.34, which looks like a bug to anyone who typed
+    /// 2.345. Swift prints a double as the shortest string that reads back to
+    /// the same double, which for a typed literal is the literal itself, so
+    /// rounding that string as a Decimal gives the answer a person expects.
+    /// The scaled-double path stays as a fallback for the rare string Decimal
+    /// cannot read.
+    private static func rounded(_ amount: Double, digits: Int) -> Double {
+        if var decimal = Decimal(string: "\(amount)", locale: Locale(identifier: "en_US_POSIX")) {
+            var result = Decimal()
+            NSDecimalRound(&result, &decimal, digits, .plain)
+            return NSDecimalNumber(decimal: result).doubleValue
+        }
+        let scale = pow(10, Double(digits))
+        return (amount * scale).rounded(.toNearestOrAwayFromZero) / scale
+    }
+
+    // MARK: - Whole-document evaluation
+
+    /// What the margin shows for one line: an answer, or a hint in its place.
+    /// `value` is the number behind an answer, nil for a hint.
+    struct LineResult: Equatable {
+        let text: String
+        let isHint: Bool
+        let value: Value?
+    }
+
+    /// The words that turn a line into a running aggregate, lowercase.
+    static let aggregateWords: Set<String> = ["total", "sum", "subtotal", "average", "avg", "mean", "count"]
+
+    /// The aggregate word a line consists of, or nil. Case-insensitive,
+    /// surrounding whitespace allowed, and one optional trailing ":" so a
+    /// heading-style "Total:" works.
+    static func aggregateWord(in line: String) -> String? {
+        var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix(":") {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespaces)
+        }
+        let word = text.lowercased()
+        return aggregateWords.contains(word) ? word : nil
+    }
+
+    /// Evaluates a whole note, one entry per line, top to bottom, carrying
+    /// variables down. This is the single pass both the margin drawing and the
+    /// emphasis folding read, so the two can never disagree about which lines
+    /// are math. For every line that is not an aggregate it reproduces the
+    /// old per-line loop exactly: a success is the formatted value, a failure
+    /// with a hint is the hint, anything else is nil.
+    ///
+    /// Aggregates. A line that is only `total`, `sum`, `subtotal`, `average`,
+    /// `avg`, `mean` or `count` (see `aggregateWord`) summarises the block of
+    /// lines directly above it:
+    ///
+    /// - The block is every line since the last blank line or the last
+    ///   aggregate line, whichever is closer. Those two are the only things
+    ///   that end it. A prose line inside the block ("groceries", a checklist
+    ///   item with no math) is skipped, not a boundary, because a note like
+    ///   "rent = 1200 / utilities, roughly / power = 80 / total" plainly
+    ///   means both numbers. A blank line is the deliberate "new group" a
+    ///   person types, and a previous total closes its group so a second
+    ///   total further down covers only what came after it: subtotals stack
+    ///   instead of double counting.
+    /// - What gets aggregated is every line in the block that produced a
+    ///   value, assignments and bare variable lookups included, plus bare
+    ///   quantities (see `bareQuantity`): a line that is only "10", "$40" or
+    ///   "3 km". Those still show nothing in their own margin, since a lone
+    ///   number is prose to `parse` and that has to stay true for parity with
+    ///   every existing note, but a column of plain numbers with "total"
+    ///   under it is the single most common way anyone writes a sum, and it
+    ///   has to work. Lines that failed quietly (an undefined name, km plus
+    ///   kg) show nothing and count for nothing, the same as prose.
+    /// - A line in the block showing a currency hint poisons sum, subtotal,
+    ///   total and average: the total cannot be known without that line, and
+    ///   leaving it out would be the wrong number the hint exists to prevent.
+    ///   The aggregate shows the same hint instead. `count` still answers,
+    ///   counting the hint line as one of the lines with something in the
+    ///   margin.
+    /// - sum folds the values with the same `apply("+")` that "a + b" uses,
+    ///   so units behave identically: one unit keeps it, compatible units
+    ///   convert into the first line's unit, currencies need a usable rate
+    ///   (otherwise the "rates off" / "no rates" hint), and incompatible
+    ///   units give no result. That last one is deliberately blank rather
+    ///   than a hint, because a hint in the margin is clickable and opens the
+    ///   currency-rate setting, which would be the wrong place to send anyone
+    ///   for km plus kg.
+    /// - average is that sum divided by the number of values, in the sum's
+    ///   unit. count is the plain number of lines, with no unit.
+    /// - An empty block (a total right under a blank line) shows nothing.
+    /// - Aggregate lines stacked directly under each other all describe the
+    ///   same block: "total" then "avg" then "count" is how people actually
+    ///   write a summary, and an avg that went blank because a total sat
+    ///   between it and its numbers read as broken in the running app. The
+    ///   block closes at the first ordinary line after the stack.
+    /// - If the note defined a variable with the aggregate's name
+    ///   ("total = 5"), the line is an ordinary lookup of that variable
+    ///   instead. Someone who chose the name meant it.
+    /// - An aggregate's result is not stored as a variable, so a later line
+    ///   cannot reference it by name: "total * 2" further down still means an
+    ///   undefined `total`. Binding it implicitly would make every "total"
+    ///   line rewrite the meaning of the lines under it, and a second total
+    ///   would silently redefine the first. Name it explicitly instead
+    ///   ("t = 10 + 20") when it needs reusing. It does not join the next
+    ///   block either, since it is the line that closed this one.
+    static func evaluateLines(_ lines: [String]) -> [LineResult?] {
+        var environment: [String: Value] = [:]
+        var results: [LineResult?] = []
+        results.reserveCapacity(lines.count)
+
+        // The block under construction: values in order, plus the first hint
+        // seen in it, if any.
+        var blockValues: [Value] = []
+        var blockHint: String?
+        var blockHintCount = 0
+        func resetBlock() {
+            blockValues = []
+            blockHint = nil
+            blockHintCount = 0
+        }
+        // Set by an aggregate line; the block is only cleared once an ordinary
+        // line follows, so a stack of aggregates shares one block.
+        var blockClosed = false
+
+        for line in lines {
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resetBlock()
+                blockClosed = false
+                results.append(nil)
+                continue
+            }
+
+            if let word = aggregateWord(in: line), environment[word] == nil {
+                results.append(aggregate(word, values: blockValues, hint: blockHint, hintCount: blockHintCount))
+                blockClosed = true
+                continue
+            }
+            if blockClosed {
+                resetBlock()
+                blockClosed = false
+            }
+
+            guard let node = parse(line) else {
+                if let quantity = bareQuantity(line) { blockValues.append(quantity) }
+                results.append(nil)
+                continue
+            }
+            switch evaluate(node, environment: &environment) {
+            case .success(let value):
+                blockValues.append(value)
+                results.append(LineResult(text: format(value), isHint: false, value: value))
+            case .failure(let error):
+                if let hint = hint(for: error) {
+                    if blockHint == nil { blockHint = hint }
+                    blockHintCount += 1
+                    results.append(LineResult(text: hint, isHint: true, value: nil))
+                } else {
+                    results.append(nil)
+                }
+            }
+        }
+        return results
+    }
+
+    /// A line that is nothing but an amount: "10", "1,200", "$40", "3 km",
+    /// "5 USD". It counts toward an aggregate without showing a result of its
+    /// own.
+    ///
+    /// The unit after the number has to be one the unit table knows, or a
+    /// three-letter alphabetic tag, which is how `Units` already recognises a
+    /// currency code. Anything else is the number in a sentence, not an
+    /// amount: "5 apples" and "3pm" stay out of the total, because counting
+    /// them would turn a shopping list's "2 lemons" into a price.
+    static func bareQuantity(_ line: String) -> Value? {
+        let tokens = tokenize(line)
+        switch tokens.count {
+        case 1:
+            if case .number(let amount) = tokens[0] { return Value(amount: amount, unit: nil) }
+        case 2:
+            if case .number(let amount) = tokens[0], case .identifier(let unit) = tokens[1],
+               Units.isKnownUnit(unit) || (unit.count == 3 && unit.allSatisfy({ $0.isLetter })) {
+                return Value(amount: amount, unit: unit)
+            }
+        default:
+            break
+        }
+        return nil
+    }
+
+    private static func aggregate(_ word: String, values: [Value], hint: String?, hintCount: Int) -> LineResult? {
+        if word == "count" {
+            let n = values.count + hintCount
+            guard n > 0 else { return nil }
+            let value = Value(amount: Double(n), unit: nil)
+            return LineResult(text: format(value), isHint: false, value: value)
+        }
+
+        if let hint { return LineResult(text: hint, isHint: true, value: nil) }
+        guard var sum = values.first else { return nil }
+        for next in values.dropFirst() {
+            switch apply("+", sum, next) {
+            case .success(let added): sum = added
+            case .failure(let error):
+                guard let hint = Self.hint(for: error) else { return nil }
+                return LineResult(text: hint, isHint: true, value: nil)
+            }
+        }
+
+        // Divided directly rather than through apply("/"): apply treats a
+        // "%" operand specially, and an average of percentages divided by a
+        // plain count must stay a percentage, not be scaled by it.
+        let result = (word == "average" || word == "avg" || word == "mean")
+            ? Value(amount: sum.amount / Double(values.count), unit: sum.unit)
+            : sum
+        guard result.amount.isFinite else { return nil }
+        return LineResult(text: format(result), isHint: false, value: result)
     }
 
     /// Compact display form: trims trailing zeros, and appends the unit

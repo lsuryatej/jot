@@ -45,6 +45,12 @@ OUT="$(mktemp -d)/NotesManagerTests"
     src/MathExpression.swift \
     src/UpdateChecker.swift \
     src/NoteStore.swift \
+    src/Trash.swift \
+    src/ClipboardCollector.swift \
+    src/URLCommand.swift \
+    src/NoteExporter.swift \
+    src/ExtensionPrelude.swift \
+    src/ExtensionHost.swift \
     src/ReminderDirective.swift \
     src/ReminderScheduler.swift \
     src/NotesManager.swift \
@@ -113,6 +119,13 @@ OUT="$(mktemp -d)/NotesManagerTests"
     tests/CurrentLineHighlightTests.swift \
     tests/EdgeStackTests.swift \
     tests/EdgeTriggerTests.swift \
+    tests/TrashTests.swift \
+    tests/TrashWiringTests.swift \
+    tests/ClipboardCollectorTests.swift \
+    tests/URLCommandTests.swift \
+    tests/NoteExporterTests.swift \
+    tests/ExtensionHostTests.swift \
+    tests/MathAggregateTests.swift \
     tests/main.swift \
     -o "$OUT"
 

@@ -103,6 +103,20 @@ final class NotesManager: ObservableObject {
     /// value, matching the write-only shape `swipeFeedback` already uses in
     /// `ContentView` for the same kind of "say what just happened" chip.
     @Published var reminderConfirmation: String?
+
+    /// Non-nil while Collect Clipboard is running: how many items it has
+    /// added so far, for the footer. Owned by AppDelegate's collector.
+    @Published var clipboardCollectionCount: Int?
+
+    /// Appends text to the note with this id, wherever it sits in the list.
+    /// Collect Clipboard and `jot://append` add to a specific note, not
+    /// whichever one happens to be on screen by the time the text arrives.
+    @discardableResult
+    func append(_ item: String, toNoteWithID id: UUID) -> Bool {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return false }
+        setText(ClipboardCollector.appending(item, to: notes[index].text), at: index)
+        return true
+    }
     /// Notes whose directive text has already been recorded once this
     /// session, so `seedIfNeeded` only ever does that once per note rather
     /// than re-deriving it (harmlessly, but needlessly) on every visit.
@@ -142,19 +156,35 @@ final class NotesManager: ObservableObject {
     }()
 
     private let store: NoteStore
+    private let trashStore: TrashStore
+
+    /// Recently Deleted, newest first. A deleted note with any text lands
+    /// here instead of vanishing; before this, the only way back was digging
+    /// through the dated copies in `Backups/` by hand.
+    @Published private(set) var trashedNotes: [TrashedNote] = []
+
+    /// How long Recently Deleted keeps a note. Set from Settings; purging
+    /// happens at launch, after every delete, and whenever this changes.
+    var trashRetention: TrashRetention = .default {
+        didSet { purgeTrash() }
+    }
+
     private var pendingSave: DispatchWorkItem?
     private let saveDebounce: TimeInterval
     private let reminderScheduler: ReminderScheduling
 
     init(
         store: NoteStore = NoteStore(),
+        trashStore: TrashStore? = nil,
         saveDebounce: TimeInterval = 0.6,
         reminderScheduler: ReminderScheduling = SystemReminderScheduler()
     ) {
         self.store = store
+        self.trashStore = trashStore ?? TrashStore(fileURL: store.trashFileURL)
         self.saveDebounce = saveDebounce
         self.reminderScheduler = reminderScheduler
         self.notes = store.load()
+        self.trashedNotes = self.trashStore.load()
         self.currentIndex = max(0, notes.count - 1)
         // `currentIndex`'s didSet is not guaranteed to fire for this same
         // assignment (property observers on a `@Published` value set during
@@ -165,6 +195,7 @@ final class NotesManager: ObservableObject {
         if notes.indices.contains(currentIndex) {
             seedIfNeeded(noteID: notes[currentIndex].id, text: notes[currentIndex].text)
         }
+        purgeTrash()
     }
 
     // MARK: - Text
@@ -283,6 +314,9 @@ final class NotesManager: ObservableObject {
             wasCleared: notes.count == 1,
             pendingReminders: (scheduledReminderDates[id] ?? [:]).filter { $0.value > now }
         )
+        // Recently Deleted keeps it beyond this session's undo stack, which
+        // is gone on quit.
+        moveToTrash(notes[index], at: index)
         guard notes.count > 1 else {
             // Never leave the model with nothing to address.
             notes[index].text = ""
@@ -335,6 +369,12 @@ final class NotesManager: ObservableObject {
     /// so the undo is visible rather than happening somewhere off screen.
     /// Registers the redo, which is simply deleting it again.
     private func restore(_ deleted: DeletedNote) {
+        // Undoing a delete takes the note back out of Recently Deleted too,
+        // so it isn't listed there while it's in the notes again.
+        if trashedNotes.contains(where: { $0.id == deleted.note.id }) {
+            trashedNotes = TrashStore.removing(id: deleted.note.id, from: trashedNotes)
+            trashStore.save(trashedNotes)
+        }
         var note = deleted.note
         let position: Int
         if let existing = notes.firstIndex(where: { $0.id == note.id }), notes[existing].text.isEmpty {
@@ -859,6 +899,58 @@ final class NotesManager: ObservableObject {
     }
 
     // MARK: - Persistence
+
+    // MARK: - Recently Deleted
+
+    /// Blank notes are skipped by `TrashStore.adding`: there is nothing in
+    /// them to get back, and purging empty notes on navigation would
+    /// otherwise fill the trash with nothing.
+    private func moveToTrash(_ note: Note, at index: Int, now: Date = Date()) {
+        let added = TrashStore.adding(note, at: index, now: now, to: trashedNotes)
+        guard added != trashedNotes else { return }
+        trashedNotes = TrashStore.purged(added, retention: trashRetention, now: now)
+        trashStore.save(trashedNotes)
+    }
+
+    /// Puts a deleted note back where it was (or at the end, if the list has
+    /// since shrunk) and makes it the current note. Identity, font and card
+    /// height come back with it, so Apple Notes sync maps it onto the same
+    /// note it was before.
+    @discardableResult
+    func restoreTrashed(id: UUID) -> Bool {
+        guard let item = trashedNotes.first(where: { $0.id == id }) else { return false }
+        trashedNotes = TrashStore.removing(id: id, from: trashedNotes)
+        trashStore.save(trashedNotes)
+        // A lone blank note is a placeholder, not something the user wrote;
+        // replacing it keeps a restore from leaving an empty note behind.
+        if notes.count == 1, notes[0].isBlank {
+            notes = [item.note]
+            currentIndex = 0
+        } else if notes.contains(where: { $0.id == id }) {
+            // Already back (restored from a backup, say): just show it.
+            currentIndex = notes.firstIndex(where: { $0.id == id }) ?? currentIndex
+        } else {
+            let at = min(max(0, item.originalIndex), notes.count)
+            notes.insert(item.note, at: at)
+            currentIndex = at
+        }
+        flush()
+        return true
+    }
+
+    /// Permanently removes everything in Recently Deleted.
+    func emptyTrash() {
+        trashedNotes = []
+        trashStore.save(trashedNotes)
+    }
+
+    /// Drops what has outlived `trashRetention`. Cheap enough to call often.
+    func purgeTrash(now: Date = Date()) {
+        let purged = TrashStore.purged(trashedNotes, retention: trashRetention, now: now)
+        guard purged != trashedNotes else { return }
+        trashedNotes = purged
+        trashStore.save(trashedNotes)
+    }
 
     /// Drops blank notes without disturbing which note the user is looking at.
     ///

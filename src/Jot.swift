@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// @Published sink fires once on subscribe, which would otherwise tear the
     /// interface down and rebuild it immediately after launch.
     private var appliedMode: DisplayMode?
+    private var integrations: AppIntegrations?
     private var cancellables: Set<AnyCancellable> = []
 
     // MARK: - Lifecycle
@@ -100,6 +101,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         observeSettings()
         applyDisplayMode(settings.displayMode)
 
+        let integrations = AppIntegrations(
+            notesManager: notesManager,
+            settings: settings,
+            showInterface: { [weak self] in self?.showInterface() },
+            toggleVisibility: { [weak self] in self?.toggleVisibility() }
+        )
+        integrations.install()
+        self.integrations = integrations
+        for url in pendingURLs { integrations.handle(url) }
+        pendingURLs = []
+
         // Deferred: setting the activation policy reorders windows
         // asynchronously, so showing in the same turn leaves the window behind
         // everything or not on screen at all.
@@ -131,7 +143,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.windowedFrame = panel.frame
     }
 
+    /// `jot://` links. A link that launches the app arrives before
+    /// `applicationDidFinishLaunching`, so it waits until everything exists.
+    private var pendingURLs: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let integrations else { pendingURLs += urls; return }
+        urls.forEach(integrations.handle)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        integrations?.applicationWillTerminate()
         hotKey.unregister()
         // Flushed here rather than through a notification a SwiftUI view has to
         // be alive to receive: the delegate owns the model, so this cannot be
