@@ -226,9 +226,12 @@ enum Checklist {
         let keyword = keyword.trimmingCharacters(in: .whitespaces).lowercased()
         guard !keyword.isEmpty else { return false }
 
-        let firstLine = text
-            .components(separatedBy: "\n")
-            .first?
+        // Only the first line matters, so only the first line is read. This
+        // used to split the whole note into an array of lines, and glyph
+        // generation asks on every chunk it lays out, which made typing in a
+        // long note quadratic: ~120 ms a keystroke at 1,000 lines.
+        let end = text.firstIndex(of: "\n") ?? text.endIndex
+        let firstLine = text[..<end]
             .trimmingCharacters(in: .whitespaces)
             .lowercased()
         return firstLine == keyword

@@ -56,7 +56,7 @@ struct Emphasis: Equatable {
         // The same document pass the editor margin uses, so the two agree on
         // which lines are math, totals and functions included.
         let math = respectingMath
-            ? (precomputed ?? MathExpression.evaluateLines(allLines(of: text)))
+            ? (precomputed ?? MathExpression.evaluateLines(MathExpression.lines(of: text)))
             : []
         var lineNumber = 0
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byLines]) { line, lineRange, _, _ in
@@ -76,14 +76,6 @@ struct Emphasis: Equatable {
             results.append(contentsOf: spans.map { $0.offset(by: lineRange.location) })
         }
         return results
-    }
-
-    private static func allLines(of text: NSString) -> [String] {
-        var lines: [String] = []
-        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byLines]) { line, _, _, _ in
-            lines.append(line ?? "")
-        }
-        return lines
     }
 
     // MARK: - Cmd+B / Cmd+I

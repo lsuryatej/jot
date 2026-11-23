@@ -126,6 +126,7 @@ OUT="$(mktemp -d)/NotesManagerTests"
     tests/NoteExporterTests.swift \
     tests/ExtensionHostTests.swift \
     tests/MathAggregateTests.swift \
+    tests/LongNoteTests.swift \
     tests/main.swift \
     -o "$OUT"
 

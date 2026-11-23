@@ -21,6 +21,20 @@ struct TextStatistics: Equatable {
         ].joined(separator: " · ")
     }
 
+    /// The last answer, keyed by the text it was computed from. The footer
+    /// asks on every SwiftUI render, several times per keystroke and on
+    /// every caret move, and counting a long note's words each time showed
+    /// up in profiles of typing in a 3,000-line note. Main-thread only, like
+    /// the footer.
+    private static var memo: (text: String, value: TextStatistics)?
+
+    static func cached(_ text: String) -> TextStatistics {
+        if let memo, memo.text == text { return memo.value }
+        let value = of(text)
+        memo = (text, value)
+        return value
+    }
+
     static func of(_ text: String) -> TextStatistics {
         let words = text
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })

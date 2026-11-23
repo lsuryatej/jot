@@ -35,18 +35,27 @@ enum MathExpression {
         // punctuation, which the existing grouping tests depend on.
         var parenIsCall: [Bool] = []
 
-        func isDigit(_ c: Unicode.Scalar) -> Bool { c.properties.numericType == .decimal }
+        // ASCII answers directly; only other scalars pay for the Unicode
+        // property and CharacterSet lookups. Those lookups were most of the
+        // cost of evaluating a long note on every keystroke, and nearly every
+        // character typed is ASCII. Same answers either way.
+        func isDigit(_ c: Unicode.Scalar) -> Bool {
+            if c.isASCII { return c.value >= 48 && c.value <= 57 }
+            return c.properties.numericType == .decimal
+        }
         func isIdentifierStart(_ c: Unicode.Scalar) -> Bool {
-            CharacterSet.letters.contains(c) || c == "_"
+            if c.isASCII { return (c.value | 0x20) >= 97 && (c.value | 0x20) <= 122 || c == "_" }
+            return CharacterSet.letters.contains(c)
         }
         func isIdentifierContinuing(_ c: Unicode.Scalar) -> Bool {
-            CharacterSet.alphanumerics.contains(c) || c == "_"
+            if c.isASCII { return isIdentifierStart(c) || (c.value >= 48 && c.value <= 57) }
+            return CharacterSet.alphanumerics.contains(c)
         }
 
         while i < scalars.count {
             let c = scalars[i]
 
-            if CharacterSet.whitespaces.contains(c) {
+            if c == " " || c == "\t" || (!c.isASCII && CharacterSet.whitespaces.contains(c)) {
                 i += 1
                 continue
             }
@@ -803,6 +812,16 @@ enum MathExpression {
     ///   would silently redefine the first. Name it explicitly instead
     ///   ("t = 10 + 20") when it needs reusing. It does not join the next
     ///   block either, since it is the line that closed this one.
+    /// The lines of a note exactly as `enumerateSubstrings(.byLines)` sees
+    /// them, which is how every caller indexes results back onto the text.
+    static func lines(of text: NSString) -> [String] {
+        var lines: [String] = []
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byLines]) { line, _, _, _ in
+            lines.append(line ?? "")
+        }
+        return lines
+    }
+
     static func evaluateLines(_ lines: [String]) -> [LineResult?] {
         var environment: [String: Value] = [:]
         var results: [LineResult?] = []

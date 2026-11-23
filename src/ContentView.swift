@@ -407,7 +407,7 @@ struct ContentView: View {
     }
 
     private var countsLabel: String {
-        TextStatistics.of(notesManager.currentText).summary
+        TextStatistics.cached(notesManager.currentText).summary
     }
 
     private var selectionMath: SelectionMath? {

@@ -19,14 +19,19 @@ enum LinkShrink {
     /// nothing meaningfully long to collapse.
     static let minimumHiddenLength = 12
 
-    static func matches(in text: String) -> [LinkMatch] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return []
-        }
+    /// One detector for the life of the app: building an NSDataDetector is
+    /// not free, and this runs on every keystroke.
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// Every collapsible link in `text`, or only those inside `range` when
+    /// given (used to rescan just the paragraph an edit touched).
+    static func matches(in text: String, range: NSRange? = nil) -> [LinkMatch] {
+        guard let detector else { return [] }
         let ns = text as NSString
         var results: [LinkMatch] = []
+        let scan = range ?? NSRange(location: 0, length: ns.length)
 
-        detector.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { result, _, _ in
+        detector.enumerateMatches(in: text, range: scan) { result, _, _ in
             guard let result, let url = result.url, var host = url.host, !host.isEmpty else { return }
             if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
 
@@ -48,6 +53,47 @@ enum LinkShrink {
         }
 
         return results
+    }
+
+    /// `old` brought up to date after one edit, rescanning only the lines the
+    /// edit touched instead of the whole note.
+    ///
+    /// Safe because a detected link never spans a line break: a match is
+    /// either wholly on the touched lines (rescanned), wholly before them
+    /// (unchanged) or wholly after them (shifted by `delta`). Scanning the
+    /// whole note with NSDataDetector on every keystroke was the largest
+    /// single cost of typing in a long note.
+    ///
+    /// `editedRange` is in the new text's coordinates, as NSTextStorage
+    /// reports it; `delta` is the change in length.
+    static func updating(_ old: [LinkMatch], in text: String, editedRange: NSRange, delta: Int) -> [LinkMatch] {
+        let ns = text as NSString
+        guard editedRange.location <= ns.length else { return matches(in: text) }
+        let clampedEdit = NSRange(location: editedRange.location,
+                                  length: min(editedRange.length, ns.length - editedRange.location))
+        // The lines the edit's characters sit on, plus the line that starts
+        // where the edit ends: an edit ending in a newline turns the rest of
+        // the old line into a new line of its own, which must be rescanned
+        // too (found by the randomized test in tests/LongNoteTests.swift).
+        let touched = NSUnionRange(
+            ns.lineRange(for: clampedEdit),
+            ns.lineRange(for: NSRange(location: NSMaxRange(clampedEdit), length: 0))
+        )
+        let oldEditEnd = NSMaxRange(editedRange) - delta   // where the edit ended in the old text
+        var kept: [LinkMatch] = []
+        for match in old {
+            if NSMaxRange(match.range) <= touched.location {
+                kept.append(match)
+            } else if match.range.location >= oldEditEnd {
+                let shifted = LinkMatch(
+                    range: NSRange(location: match.range.location + delta, length: match.range.length),
+                    displayRange: NSRange(location: match.displayRange.location + delta, length: match.displayRange.length)
+                )
+                if shifted.range.location >= NSMaxRange(touched) { kept.append(shifted) }
+            }
+        }
+        kept.append(contentsOf: matches(in: text, range: touched))
+        return kept.sorted { $0.range.location < $1.range.location }
     }
 }
 
