@@ -195,7 +195,26 @@ enum MathExpression {
     /// exception: it is a single token but a deliberate lookup, not incidental
     /// prose, so it is allowed through. That includes the constant `pi`, which
     /// is resolved at evaluation time so a variable named pi can shadow it.
+    /// Parsing depends only on a line's own text, so its result is kept per
+    /// line. Every keystroke re-evaluates the whole note (variables carry
+    /// down it), but almost every line's text is the same as a keystroke ago,
+    /// and re-parsing 3,000 unchanged lines was most of what typing cost in a
+    /// long note. Evaluation still runs fresh every time; only parsing is
+    /// reused. NSCache is thread-safe and evicts on its own.
+    private final class ParseBox { let node: Node?; init(_ node: Node?) { self.node = node } }
+    private final class QuantityBox { let value: Value?; init(_ value: Value?) { self.value = value } }
+    private static let parseCache: NSCache<NSString, ParseBox> = { let c = NSCache<NSString, ParseBox>(); c.countLimit = 20_000; return c }()
+    private static let quantityCache: NSCache<NSString, QuantityBox> = { let c = NSCache<NSString, QuantityBox>(); c.countLimit = 20_000; return c }()
+
     static func parse(_ line: String) -> Node? {
+        let key = line as NSString
+        if let hit = parseCache.object(forKey: key) { return hit.node }
+        let node = parseUncached(line)
+        parseCache.setObject(ParseBox(node), forKey: key)
+        return node
+    }
+
+    static func parseUncached(_ line: String) -> Node? {
         let tokens = tokenize(line)
         guard !tokens.isEmpty else { return nil }
 
@@ -891,6 +910,14 @@ enum MathExpression {
     /// amount: "5 apples" and "3pm" stay out of the total, because counting
     /// them would turn a shopping list's "2 lemons" into a price.
     static func bareQuantity(_ line: String) -> Value? {
+        let key = line as NSString
+        if let hit = quantityCache.object(forKey: key) { return hit.value }
+        let value = bareQuantityUncached(line)
+        quantityCache.setObject(QuantityBox(value), forKey: key)
+        return value
+    }
+
+    static func bareQuantityUncached(_ line: String) -> Value? {
         let tokens = tokenize(line)
         switch tokens.count {
         case 1:

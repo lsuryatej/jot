@@ -2761,7 +2761,9 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // and `Emphasis.showsMathResult` can never disagree about which
         // lines are math.
         var results: [(NSRange, String, Bool)] = []
-        for (range, result) in zip(ranges, documentMath(ns)) {
+        let math = documentMath(ns)
+        lastMathLines = math.map { $0 != nil }
+        for (range, result) in zip(ranges, math) {
             guard let result else { continue }
             results.append((range, result.text, result.isHint))
         }
@@ -3044,6 +3046,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         let whole = NSRange(location: 0, length: ns.length)
         let target = range.map { NSIntersectionRange($0, whole) } ?? whole
 
+        textStorage.beginEditing()
         for match in linkMatches {
             guard match.range.location + match.range.length <= ns.length else { continue }
             guard range == nil || NSIntersectionRange(match.range, target).length > 0 else { continue }
@@ -3059,6 +3062,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
             )
         }
 
+        textStorage.endEditing()
         layoutManager.invalidateGlyphs(forCharacterRange: target, changeInLength: 0, actualCharacterRange: nil)
         layoutManager.invalidateLayout(forCharacterRange: target, actualCharacterRange: nil)
     }
@@ -3319,28 +3323,34 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         guard !isStyling, editedMask.contains(.editedCharacters) else { return }
         let codeModeChanged = codeModeDidChange()
         applyListModeIfNeeded()
-        // Title styling spans the first line, which an edit anywhere can change
-        // the extent of, so restyle the whole note when that mode is on. The
-        // same goes for the edit that adds or removes the code keyword: every
-        // other line has to pick up (or drop) the code treatment.
+        // Which lines to restyle. A code-mode flip changes every line, so
+        // that restyles everything. Otherwise: the lines the edit touched,
+        // the first line when it is styled as a title, and any LATER line
+        // whose math status flipped (a variable defined or removed here can
+        // turn a later `2*3*4` from emphasis into math, and back). Nothing
+        // looks upward, so earlier lines never need it.
         //
-        // Below the title/code cases, restyling still can't stop at
-        // `editedRange` alone: `Emphasis.matches` threads a math environment
-        // top to bottom, so a variable defined or removed here can flip
-        // whether a LATER line reads as math or as emphasis, and that later
-        // line's font never gets touched unless it's inside this pass's
-        // target too. Emphasis-styled content is the only thing that depends
-        // on an earlier line this way, so the target widens to the rest of
-        // the note — never backward, since nothing here looks upward — rather
-        // than paying for a full-note restyle on every keystroke.
+        // This used to restyle from the edit to the end of the note on every
+        // keystroke. Rewriting attributes invalidates glyphs and layout, so
+        // in a long note AppKit then regenerated everything below the caret:
+        // most of what typing cost once the parsing itself was fast.
+        let ns = textStorage.string as NSString
+        mathCache = nil
+        // Code notes have no math, so they don't pay for evaluating it.
+        let newMath = isCodeMode ? [] : documentMath(ns)
         let target: NSRange?
-        if stylesFirstLineAsTitle || codeModeChanged {
+        if codeModeChanged {
             target = nil
         } else {
-            target = NSRange(location: editedRange.location, length: textStorage.length - editedRange.location)
+            target = Self.restyleRange(
+                in: ns,
+                editedRange: editedRange,
+                oldMathLines: lastMathLines,
+                newMathLines: newMath.map { $0 != nil },
+                includeFirstLine: stylesFirstLineAsTitle
+            )
         }
-        // Fresh evaluation for this edit; the margin below reuses it.
-        mathCache = nil
+        lastMathLines = newMath.map { $0 != nil }
         applyChecklistStyling(in: target)
         recomputeMathResults(reusingCache: true)
         // A code-mode flip changes every line's treatment, so that rescans all.
@@ -3353,9 +3363,59 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // generation, and the text storage is still inside its own
         // beginEditing/endEditing bracket here — AppKit raises
         // NSInternalInconsistencyException if glyph generation is forced
-        // before that bracket closes.
-        DispatchQueue.main.async { [weak self] in self?.applyLinkFolding() }
+        // before that bracket closes. Only the restyled lines are refolded.
+        DispatchQueue.main.async { [weak self] in self?.applyLinkFolding(in: target) }
         needsDisplay = true
+    }
+
+    /// Which lines were math after the last edit, so the next edit can tell
+    /// which later lines changed status. Empty until the first edit, which
+    /// then compares against nothing and restyles only what it touched;
+    /// every other entry point (`setText`, a note switch) restyles in full.
+    private var lastMathLines: [Bool] = []
+
+    /// The range to restyle after one edit: the lines the edit touched, plus
+    /// (optionally) the first line, plus every later line whose math status
+    /// differs between `oldMathLines` and `newMathLines`. Lines after the edit
+    /// are compared from the end of the note, since their text is unchanged
+    /// and only their position shifted. Pure, so tests can pin it down.
+    static func restyleRange(
+        in ns: NSString,
+        editedRange: NSRange,
+        oldMathLines: [Bool],
+        newMathLines: [Bool],
+        includeFirstLine: Bool
+    ) -> NSRange {
+        let length = ns.length
+        let start = min(editedRange.location, length)
+        let clampedEdit = NSRange(location: start, length: min(editedRange.length, length - start))
+        let edited = ns.lineRange(for: clampedEdit)
+        var result = edited
+        if includeFirstLine {
+            result = NSUnionRange(result, ns.lineRange(for: NSRange(location: 0, length: 0)))
+        }
+        guard !oldMathLines.isEmpty else { return result }
+
+        var lineRanges: [NSRange] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: length), options: [.byLines, .substringNotRequired]) { _, range, enclosing, _ in
+            lineRanges.append(enclosing.length > 0 ? enclosing : range)
+        }
+        guard lineRanges.count == newMathLines.count else {
+            // Line splitting disagreed with the math pass (shouldn't happen):
+            // fall back to the old behaviour, edit to end.
+            return NSUnionRange(result, NSRange(location: edited.location, length: length - edited.location))
+        }
+        let editEnd = NSMaxRange(edited)
+        var k = 1
+        while k <= lineRanges.count, k <= oldMathLines.count {
+            let line = lineRanges[lineRanges.count - k]
+            if line.location < editEnd { break }
+            if oldMathLines[oldMathLines.count - k] != newMathLines[newMathLines.count - k] {
+                result = NSUnionRange(result, line)
+            }
+            k += 1
+        }
+        return result
     }
 
     /// Restyles the lines touching `range`, or the whole note when nil.

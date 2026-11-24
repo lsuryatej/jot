@@ -39,8 +39,11 @@ enum ThemeNote {
     /// Whole-line exact, lowercased after trimming — the same culture as the
     /// list keyword, so "# theme" stays a heading and "theme park" stays prose.
     static func isActive(_ text: String) -> Bool {
-        let first = text.components(separatedBy: "\n").first ?? ""
-        return first.trimmingCharacters(in: .whitespaces).lowercased() == keyword
+        // First line only: this runs over every note whenever any note
+        // changes, and splitting whole notes to read one line showed up in
+        // profiles of typing in a long note.
+        let end = text.firstIndex(of: "\n") ?? text.endIndex
+        return text[..<end].trimmingCharacters(in: .whitespaces).lowercased() == keyword
     }
 
     // MARK: - Parsed values

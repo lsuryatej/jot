@@ -16,6 +16,12 @@ struct ContentView: View {
     @State private var edgeScrollIndex: Int?
     @State private var showingGlobalSearch = false
     @State private var globalSearchSeed = ""
+    /// Footer counts, refreshed a moment after typing pauses rather than on
+    /// every render: counting a long note's words on each keystroke was most
+    /// of the time typing took once parsing was out of the way (profiled on a
+    /// 3,000-line note).
+    @State private var footerStats: TextStatistics = .empty
+    @State private var footerStatsUpdate: DispatchWorkItem?
     /// What a swipe landed on, shown briefly when the header bar is hidden
     /// and nothing else on screen says which note you are now reading.
     @State private var swipeFeedback: String?
@@ -81,6 +87,12 @@ struct ContentView: View {
                 showingGlobalSearch.toggle()
             }
         }
+        .onAppear { refreshFooterStats(after: 0) }
+        // Switching notes shows the new note's counts at once; typing waits
+        // for a pause. Neither compares the text itself, which on a long note
+        // would cost as much as counting it.
+        .onChange(of: notesManager.currentIndex) { _, _ in refreshFooterStats(after: 0) }
+        .onReceive(notesManager.$notes) { _ in refreshFooterStats(after: 0.25) }
         .onReceive(NotificationCenter.default.publisher(for: .jotRequestToggleChrome)) { _ in
             toggleChrome()
         }
@@ -381,7 +393,7 @@ struct ContentView: View {
     /// Live counts, and sum/average whenever the selection holds numbers.
     private var footerView: some View {
         HStack(spacing: 8) {
-            Text(countsLabel)
+            Text(footerStats.summary)
                 .font(.caption2)
                 .foregroundStyle(Color(nsColor: ink.secondary))
 
@@ -406,8 +418,11 @@ struct ContentView: View {
         .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.6))
     }
 
-    private var countsLabel: String {
-        TextStatistics.cached(notesManager.currentText).summary
+    private func refreshFooterStats(after delay: TimeInterval) {
+        footerStatsUpdate?.cancel()
+        let work = DispatchWorkItem { footerStats = TextStatistics.of(notesManager.currentText) }
+        footerStatsUpdate = work
+        if delay == 0 { work.perform() } else { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work) }
     }
 
     private var selectionMath: SelectionMath? {

@@ -68,11 +68,45 @@ func runLongNoteTests() {
         equal(view.mathResultTextsForTesting, afterEdit, "and still does after an edit through the keystroke path")
         check(view.mathResultTextsForTesting.contains("15"), "b followed a's new value")
     }
+}
 
-    suite("word counts are memoized but never stale") {
-        let a = TextStatistics.cached("one two three")
-        let b = TextStatistics.cached("one two three four")
-        check(a != b, "a different text gives a different answer")
-        equal(TextStatistics.cached("one two three"), TextStatistics.of("one two three"), "same as uncached")
+func runRestyleRangeTests() {
+    suite("restyle range: only the edited lines, unless a later line's math status flips") {
+        let text = "a = 2\nx\nb = a * 3\nprose\n2*3*4" as NSString
+        let flags = [true, false, true, false, true]
+        let edit = NSRange(location: 6, length: 1)   // the "x" line
+        let r = ChecklistTextView.restyleRange(in: text, editedRange: edit, oldMathLines: flags, newMathLines: flags, includeFirstLine: false)
+        equal(r, text.lineRange(for: edit), "nothing else changed status: just the edited line")
+
+        var flipped = flags; flipped[4] = false
+        let r2 = ChecklistTextView.restyleRange(in: text, editedRange: edit, oldMathLines: flags, newMathLines: flipped, includeFirstLine: false)
+        check(NSMaxRange(r2) == text.length, "a later line that stopped being math is restyled too")
+        check(r2.location == text.lineRange(for: edit).location, "and nothing above the edit")
+
+        let r3 = ChecklistTextView.restyleRange(in: text, editedRange: edit, oldMathLines: flags, newMathLines: flags, includeFirstLine: true)
+        equal(r3.location, 0, "a title-styled first line is included")
+
+        let r4 = ChecklistTextView.restyleRange(in: text, editedRange: edit, oldMathLines: [], newMathLines: flags, includeFirstLine: false)
+        equal(r4, text.lineRange(for: edit), "no previous state: just the edited lines")
+
+    }
+
+    suite("typing a variable definition restyles the later line that changes from emphasis to math") {
+        let view = makeTextView("x\n2*3*4")
+        view.recomputeMathResults()
+        // "2*3*4" is math from the start (a product), so check a case whose
+        // status really flips: "a*b*c" is emphasis until a, b, c are defined.
+        let flipView = makeTextView("\nn*n*n")
+        flipView.recomputeMathResults()
+        let before = flipView.textStorage?.attribute(.font, at: 3, effectiveRange: nil) as? NSFont
+        check(before.map { $0.fontDescriptor.symbolicTraits.contains(.italic) } ?? false, "before: n*n*n reads as emphasis (the middle n is italic)")
+        flipView.setSelectedRange(NSRange(location: 0, length: 0))
+        flipView.insertText("n = 2", replacementRange: flipView.selectedRange())
+        flipView.recomputeMathResults()
+        check(flipView.mathResultTextsForTesting.contains("8"), "n*n*n now evaluates to 8")
+        let ns = flipView.string as NSString
+        let last = ns.lineRange(for: NSRange(location: ns.length - 1, length: 0))
+        let font = flipView.textStorage?.attribute(.font, at: last.location + 2, effectiveRange: nil) as? NSFont
+        check(font.map { !$0.fontDescriptor.symbolicTraits.contains(.italic) } ?? false, "the later line lost its emphasis styling without being edited")
     }
 }

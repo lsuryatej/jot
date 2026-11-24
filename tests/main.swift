@@ -67,6 +67,7 @@ runNoteExporterTests()
 runExtensionHostTests()
 runMathAggregateTests()
 runLongNoteTests()
+runRestyleRangeTests()
 runNetworkDisclosureTests()
 runBackupRestoreTests()
 
