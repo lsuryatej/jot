@@ -126,8 +126,8 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
 
     /// Rebuilt every time it opens, so it always reflects the trash as it is.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === backupsMenu { rebuildBackupsMenu(); return }
-        guard menu === recentlyDeletedMenu else { return }
+        if menu === backupsMenu || menu.title == backupsMenu.title { rebuildBackupsMenu(menu); return }
+        guard menu === recentlyDeletedMenu || menu.title == recentlyDeletedMenu.title else { return }
         menu.removeAllItems()
         let items = notesManager.trashedNotes
         if items.isEmpty {
@@ -158,7 +158,7 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
         menu.addItem(emptyItem)
     }
 
-    private func rebuildBackupsMenu() {
+    private func rebuildBackupsMenu(_ backupsMenu: NSMenu) {
         backupsMenu.removeAllItems()
         let backups = notesManager.availableBackups()
         guard !backups.isEmpty else {
@@ -222,6 +222,36 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
         if alert.runModal() == .alertFirstButtonReturn {
             notesManager.emptyTrash()
         }
+    }
+
+    /// The same commands for the menu-bar icon's menu. Jot only has a menu
+    /// bar of its own in Dock mode; in every other mode it is a menu-bar-only
+    /// app, so the File and Edit additions above are never on screen and
+    /// this is the one place these commands can be reached with the mouse.
+    func statusMenuItems() -> [NSMenuItem] {
+        func item(_ title: String, _ action: Selector, _ key: String = "", _ mask: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mask
+            item.target = self
+            return item
+        }
+        func submenu(_ title: String) -> NSMenuItem {
+            let menu = NSMenu(title: title)
+            menu.delegate = self
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            return item
+        }
+        return [
+            item(collector.isRunning ? "Stop Collecting Clipboard" : "Collect Clipboard",
+                 #selector(toggleClipboardCollection(_:)), "k", [.command, .shift]),
+            .separator(),
+            item("Export Note as Markdown…", #selector(exportCurrentNote(_:))),
+            item("Export All Notes as Markdown…", #selector(exportAllNotes(_:))),
+            .separator(),
+            submenu(recentlyDeletedMenu.title),
+            submenu(backupsMenu.title),
+        ]
     }
 
     // MARK: - Collect Clipboard

@@ -1021,6 +1021,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             preferencesAction: #selector(showPreferences),
             quitAction: #selector(quit)
         )
+        if let extra = integrations?.statusMenuItems(),
+           let delete = menu.items.firstIndex(where: { $0.action == #selector(deleteNoteFromMenu(_:)) }) {
+            for (offset, item) in ([NSMenuItem.separator()] + extra).enumerated() {
+                menu.insertItem(item, at: delete + 1 + offset)
+            }
+        }
 
         statusItem?.menu = menu
         statusItem?.button?.performClick(nil)

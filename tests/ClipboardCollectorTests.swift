@@ -15,6 +15,9 @@ final class FakePasteboard: PasteboardSource {
 
     func typeIdentifiers() -> [String] { types }
 
+    var frontmost: String?
+    func frontmostBundleID() -> String? { frontmost }
+
     @discardableResult
     func copy(_ string: String?, types: [String] = ["public.utf8-plain-text"]) -> Int {
         changeCount += 1
@@ -81,6 +84,24 @@ func runClipboardCollectorTests() {
         collector.poll()
         equal(got(), ["secret"], "same text without a marker is collected (skip didn't poison dedupe)")
         collector.stop()
+    }
+
+    suite("ClipboardCollector: password apps") {
+        let (board, collector, got) = make()
+        board.frontmost = "com.apple.Passwords"
+        board.copy("hunter2")
+        collector.poll()
+        board.frontmost = "com.apple.keychainaccess"
+        board.copy("s3cret")
+        collector.poll()
+        board.frontmost = "com.bitwarden.desktop"
+        board.copy("another")
+        collector.poll()
+        equal(got(), [], "nothing copied in Passwords, Keychain Access or Bitwarden lands, even unmarked")
+        board.frontmost = "com.apple.Safari"
+        board.copy("a link")
+        collector.poll()
+        equal(got(), ["a link"], "other apps still collect")
     }
 
     suite("ClipboardCollector: own writes") {

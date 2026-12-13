@@ -758,11 +758,11 @@ enum MathExpression {
     static let aggregateWords: Set<String> = ["total", "sum", "subtotal", "average", "avg", "mean", "count"]
 
     /// The aggregate word a line consists of, or nil. Case-insensitive,
-    /// surrounding whitespace allowed, and one optional trailing ":" so a
-    /// heading-style "Total:" works.
+    /// surrounding whitespace allowed, and one optional trailing ":" or "="
+    /// so a heading-style "Total:" and a calculator-style "total =" work.
     static func aggregateWord(in line: String) -> String? {
         var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasSuffix(":") {
+        if text.hasSuffix(":") || text.hasSuffix("=") {
             text.removeLast()
             text = text.trimmingCharacters(in: .whitespaces)
         }
@@ -815,7 +815,13 @@ enum MathExpression {
     ///   for km plus kg.
     /// - average is that sum divided by the number of values, in the sum's
     ///   unit. count is the plain number of lines, with no unit.
-    /// - An empty block (a total right under a blank line) shows nothing.
+    /// - A total with only blank lines between it and the numbers above
+    ///   covers that group: people leave a gap before the summary line, and
+    ///   a total that went blank because of it read as broken. It is still
+    ///   the nearest group only, never a grand total across gaps, and a prose
+    ///   line after the gap ("next week") starts a fresh, empty group.
+    /// - Otherwise an empty block (nothing but prose above, or the first line
+    ///   of the note) shows nothing.
     /// - Aggregate lines stacked directly under each other all describe the
     ///   same block: "total" then "avg" then "count" is how people actually
     ///   write a summary, and an avg that went blank because a total sat
@@ -859,9 +865,15 @@ enum MathExpression {
         // Set by an aggregate line; the block is only cleared once an ordinary
         // line follows, so a stack of aggregates shares one block.
         var blockClosed = false
+        // The group a run of blank lines just ended, for a total typed under
+        // the gap. Dropped by the first non-blank line that isn't a total.
+        var groupAboveGap: (values: [Value], hint: String?, hintCount: Int)?
 
         for line in lines {
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !blockClosed, !blockValues.isEmpty || blockHintCount > 0 {
+                    groupAboveGap = (blockValues, blockHint, blockHintCount)
+                }
                 resetBlock()
                 blockClosed = false
                 results.append(nil)
@@ -869,16 +881,24 @@ enum MathExpression {
             }
 
             if let word = aggregateWord(in: line), environment[word] == nil {
+                if blockValues.isEmpty, blockHintCount == 0, let group = groupAboveGap {
+                    (blockValues, blockHint, blockHintCount) = group
+                }
+                groupAboveGap = nil
                 results.append(aggregate(word, values: blockValues, hint: blockHint, hintCount: blockHintCount))
                 blockClosed = true
                 continue
             }
+            groupAboveGap = nil
             if blockClosed {
                 resetBlock()
                 blockClosed = false
             }
 
-            guard let node = parse(line) else {
+            // "total =" when the note has its own `total`: the lookup, same as
+            // "Total:" (`parse` reads a dangling "=" as nothing).
+            let source = aggregateWord(in: line) ?? line
+            guard let node = parse(source) else {
                 if let quantity = bareQuantity(line) { blockValues.append(quantity) }
                 results.append(nil)
                 continue

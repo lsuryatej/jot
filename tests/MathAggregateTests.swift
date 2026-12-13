@@ -120,10 +120,23 @@ func runMathAggregateTests() {
 
     suite("empty blocks show nothing") {
         equal(last("total"), nil, "first line of the note")
-        equal(last("a = 1\n\ntotal"), nil, "right under a blank line")
         equal(last("just prose\nmore prose\ntotal"), nil, "only prose above")
         equal(last("count"), nil, "count of nothing is nothing, not 0")
-        equal(last("a = 1\n\naverage"), nil, "average of nothing")
+        equal(last("a = 1\n\nnext week\ntotal"), nil, "prose after the gap starts a fresh group")
+        equal(last("1\n2\ntotal\n\ntotal"), nil, "a group already totalled isn't carried over a gap")
+    }
+
+    suite("a total under a gap covers the group above it") {
+        let note = "math\n\n12\n19\n5\n\ntotal =\navg ="
+        let results = MathExpression.evaluateLines(MathExpression.lines(of: note as NSString))
+        equal(results[6]?.text, "36", "the note from the live app: total = under a blank line")
+        equal(results[7]?.text, "12", "and the avg = stacked under it")
+        equal(last("a = 1\n\ntotal"), "1", "right under a blank line")
+        equal(last("a = 1\n\n\n\ntotal"), "1", "several blank lines")
+        equal(last("a = 1\n\naverage"), "1", "average too")
+        equal(last("1\n2\n\n3\n4\n\ntotal"), "7", "only the nearest group, never a grand total")
+        equal(last("10\n20\ntotal ="), "30", "trailing = with no gap")
+        equal(last("total = 5\na = 10\ntotal ="), "5", "a variable named total still wins")
     }
 
     suite("an aggregate is not a variable") {
