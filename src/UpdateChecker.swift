@@ -18,7 +18,7 @@ final class UpdateChecker: ObservableObject {
 
     /// Update if the project moves to a different owner or repo name.
     nonisolated private static let repository = "lsuryatej/jot"
-    private static let releasesAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    nonisolated static let releasesAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     static let releasesPage = URL(string: "https://github.com/\(repository)/releases/latest")!
     /// Help › Jot Help. The README is the manual.
     nonisolated static let helpPage = URL(string: "https://github.com/\(repository)#readme")!

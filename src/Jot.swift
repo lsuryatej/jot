@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// One model shared by every container. The panel and the popover are
     /// separate hosting views, so a per-view @StateObject would give each its
     /// own note list and let the two drift apart.
-    private let notesManager = NotesManager()
+    private let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
 
     private let hotKey = HotKeyController()
     private let appleNotes = AppleNotesSync()
@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// @Published sink fires once on subscribe, which would otherwise tear the
     /// interface down and rebuild it immediately after launch.
     private var appliedMode: DisplayMode?
+    private var integrations: AppIntegrations?
     private var cancellables: Set<AnyCancellable> = []
 
     // MARK: - Lifecycle
@@ -100,6 +101,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         observeSettings()
         applyDisplayMode(settings.displayMode)
 
+        let integrations = AppIntegrations(
+            notesManager: notesManager,
+            settings: settings,
+            showInterface: { [weak self] in self?.showInterface() },
+            toggleVisibility: { [weak self] in self?.toggleVisibility() }
+        )
+        integrations.install()
+        self.integrations = integrations
+
+        // A beat after launch, so it lands over the note rather than racing
+        // the panel's own first appearance.
+        // Decided now, shown a beat later: quitting within that beat must
+        // still record that this version has been seen.
+        let whatsNew = WhatsNewWindowController.consume(defaults: settings.defaults)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            whatsNew.map(WhatsNewWindowController.show)
+        }
+        for url in pendingURLs { integrations.handle(url) }
+        pendingURLs = []
+
         // Deferred: setting the activation policy reorders windows
         // asynchronously, so showing in the same turn leaves the window behind
         // everything or not on screen at all.
@@ -131,7 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settings.windowedFrame = panel.frame
     }
 
+    /// `jot://` links. A link that launches the app arrives before
+    /// `applicationDidFinishLaunching`, so it waits until everything exists.
+    private var pendingURLs: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let integrations else { pendingURLs += urls; return }
+        urls.forEach(integrations.handle)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        integrations?.applicationWillTerminate()
         hotKey.unregister()
         // Flushed here rather than through a notification a SwiftUI view has to
         // be alive to receive: the delegate owns the model, so this cannot be
@@ -312,10 +343,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // so every edit re-derives it. Debounced because each keystroke in a
         // theme note republishes the notes array; applying at typing speed
         // re-resolves fonts and colours mid-word for no visible benefit.
+        // Debounce first, then derive: deriving on every keystroke and
+        // debouncing the result still did the derivation at typing speed.
+        //
+        // Only theme notes' text goes through, compared before the debounce:
+        // typing in an ordinary note used to restart the timer on every
+        // keystroke and hold a saved theme back until the typing paused.
+        // `isActive` reads first lines only, so this stays cheap.
         notesManager.$notes
-            .map { ThemeNote.active(in: $0) }
+            .map { notes in notes.lazy.map(\.text).filter(ThemeNote.isActive) }
+            .map(Array.init)
             .removeDuplicates()
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
+            .map { texts in texts.reversed().lazy.compactMap(ThemeNote.parse).first }
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] theme in self?.settings.themeOverride = theme }
             .store(in: &cancellables)
@@ -407,7 +448,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Undoable through Edit › Undo Delete Note; see `NotesManager.deleteNote`.
     private func deleteNote(id: UUID?) {
         guard let index = deletionIndex(for: id) else { return }
-        notesManager.deleteNote(at: index)
+        guard notesManager.deleteNote(at: index) else {
+            guard notesManager.canDeleteNote(at: index) else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "The note wasn't deleted"
+            alert.informativeText = "Jot couldn't save a copy to Recently Deleted, so the note is still here. Check that there is free space on your Mac, then try again."
+            alert.runModal()
+            return
+        }
     }
 
     // MARK: - Text size
@@ -997,6 +1046,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             preferencesAction: #selector(showPreferences),
             quitAction: #selector(quit)
         )
+        if let extra = integrations?.statusMenuItems(),
+           let delete = menu.items.firstIndex(where: { $0.action == #selector(deleteNoteFromMenu(_:)) }) {
+            for (offset, item) in ([NSMenuItem.separator()] + extra).enumerated() {
+                menu.insertItem(item, at: delete + 1 + offset)
+            }
+        }
 
         statusItem?.menu = menu
         statusItem?.button?.performClick(nil)

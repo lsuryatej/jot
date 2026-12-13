@@ -22,6 +22,11 @@ struct TextStatistics: Equatable {
     }
 
     static func of(_ text: String) -> TextStatistics {
+        // The editor's text arrives bridged from NSString, where Swift walks
+        // it a UTF-16 unit at a time; one copy into native UTF-8 first makes
+        // the counting below several times faster on a long note.
+        var text = text
+        text.makeContiguousUTF8()
         let words = text
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
             .count

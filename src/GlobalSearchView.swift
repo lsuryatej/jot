@@ -15,6 +15,8 @@ struct GlobalSearchView: View {
     @ObservedObject var notesManager: NotesManager
     @Binding var isPresented: Bool
     var onSelect: (GlobalSearchResult) -> Void
+    /// Text to start with, from `jot://search?q=`. Empty for Cmd+Shift+F.
+    var initialQuery: String = ""
 
     @State private var query: String = ""
     @State private var selection = GlobalSearchSelection(count: 0)
@@ -32,6 +34,9 @@ struct GlobalSearchView: View {
             resultsList(results)
         }
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.98))
+        // A query from `jot://search?q=` starts the field filled in. Focus is
+        // handled by the field itself in this version, so only the text is set.
+        .onAppear { if !initialQuery.isEmpty { query = initialQuery } }
         .onExitCommand { isPresented = false }
         .onChange(of: query) { _, _ in
             selection.reset(count: self.results.count)

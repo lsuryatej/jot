@@ -290,7 +290,14 @@ func runCurrentLineHighlightTests() {
             let outside = pixel(rep, at: NSPoint(x: band.maxX - 4, y: band.minY - 6), height: view.bounds.height)
             check((inside?.alphaComponent ?? 0) > 0.02, "the band is painted (alpha \(inside?.alphaComponent ?? 0))")
             check((outside?.alphaComponent ?? 1) < 0.01, "and nothing above it (alpha \(outside?.alphaComponent ?? 1))")
-            let glyph = pixel(rep, at: NSPoint(x: band.minX + 8, y: band.midY + 2), height: view.bounds.height)
+            // The darkest pixel across the start of the line, not one fixed
+            // point: a single probe can land in the gap between two letters
+            // (it did once layout became non-contiguous, a pixel's shift).
+            var darkest: CGFloat = 0
+            for x in stride(from: band.minX, through: band.minX + 60, by: 1) {
+                darkest = max(darkest, pixel(rep, at: NSPoint(x: x, y: band.midY + 2), height: view.bounds.height)?.alphaComponent ?? 0)
+            }
+            let glyph: NSColor? = NSColor(white: 0, alpha: darkest)
             check((glyph?.alphaComponent ?? 0) > (inside?.alphaComponent ?? 1),
                   "the text is drawn over it, not under it")
         }

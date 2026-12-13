@@ -15,7 +15,7 @@ finding where a given piece of behaviour lives.
 | `src/UndoRouter.swift` | One Edit › Undo over the editor's typing and note deletion |
 | `src/SettingsManager.swift` | Preferences, display-mode and privacy-toggle definitions |
 | `src/PreferencesView.swift` | Settings pane contents and the shortcut recorder |
-| `src/SettingsWindow.swift` | Settings window: toolbar panes, per-pane title and height, remembered pane |
+| `src/SettingsWindow.swift` | Settings window: toolbar panes at one fixed size, per-pane title, remembered pane |
 | `src/HotKeyController.swift` | Global shortcut registration |
 | `src/KeyCombo.swift` | Shortcut model and its display form |
 | `src/MathExpression.swift` | The math parser and evaluator |
@@ -49,6 +49,16 @@ finding where a given piece of behaviour lives.
 | `src/EditorAccessibility.swift` | VoiceOver for the editor: spoken math results, Results rotor, images as "Image" |
 | `src/NotesManager.swift` | Note state, navigation, timer parsing |
 | `src/NoteStore.swift` | Atomic file persistence, backups, and migrations |
+| `src/Trash.swift` | Recently Deleted: `trash.json`, retention, restore |
+| `src/ClipboardCollector.swift` | Collect Clipboard: polling, password and own-copy filters |
+| `src/URLCommand.swift` | `jot://` link parsing |
+| `src/NoteExporter.swift` | Markdown export with attachments |
+| `src/ExtensionHost.swift` | Command extensions: loading, sandboxed JavaScriptCore runs, time limit |
+| `src/ExtensionPrelude.swift` | The JavaScript API extensions are written against |
+| `src/AppIntegrations.swift` | Wires the above into menus, the clipboard and URL handling |
+| `src/NetworkDisclosure.swift` | The "everything that can reach the network" list in Settings |
+| `src/WhatsNew.swift` | Release notes and when the "New in Jot" window shows |
+| `src/WhatsNewWindow.swift` | That window |
 | `tests/` | Logic tests, run by `./test.sh` |
 | `tests/ui/` | Window harness, run by `./test-ui.sh` |
 | `resources/Info.plist` | Bundle metadata |
@@ -63,7 +73,7 @@ finding where a given piece of behaviour lives.
 SwiftUI and AppKit, so every rule in them is covered by a dependency-free
 test. The theme parser, glass tints, and celebration configuration touch
 only colours and sounds, which behave headless, so they're tested too.
-`./test.sh` runs 545 checks total, that plus a UI-layer slice against real
+`./test.sh` runs about 5,900 checks total, that plus a UI-layer slice against real
 `NSTextView` instances, in a few seconds.
 
 ## Build output

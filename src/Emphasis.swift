@@ -41,21 +41,30 @@ struct Emphasis: Equatable {
     /// Computed over the whole note at once, like `Heading.markerRanges` and
     /// `Highlight.matches`, because glyph generation asks about arbitrary
     /// characters without knowing what line they're on.
-    static func matches(in text: NSString) -> [Emphasis] {
-        matches(in: text, respectingMath: true)
+    /// `math` is the note's `MathExpression.evaluateLines` result when the
+    /// caller already has it (the editor does, for its margin); computing it
+    /// twice per keystroke was a measurable cost on long notes.
+    static func matches(in text: NSString, math: [MathExpression.LineResult?]? = nil) -> [Emphasis] {
+        matches(in: text, respectingMath: true, math: math)
     }
 
     /// `respectingMath: false` is only for checking that a marker pair the
     /// Cmd+B / Cmd+I shortcut is about to write is well formed. Rendering
     /// always respects math.
-    private static func matches(in text: NSString, respectingMath: Bool) -> [Emphasis] {
+    private static func matches(in text: NSString, respectingMath: Bool, math precomputed: [MathExpression.LineResult?]? = nil) -> [Emphasis] {
         var results: [Emphasis] = []
-        var environment: [String: MathExpression.Value] = [:]
+        // The same document pass the editor margin uses, so the two agree on
+        // which lines are math, totals and functions included.
+        let math = respectingMath
+            ? (precomputed ?? MathExpression.evaluateLines(MathExpression.lines(of: text)))
+            : []
+        var lineNumber = 0
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byLines]) { line, lineRange, _, _ in
+            defer { lineNumber += 1 }
             guard let line else { return }
             // On a line with something in the margin, `*` is multiplication:
             // folding `2*3*4` would show `234` next to a result of 24.
-            guard !respectingMath || !showsMathResult(line, environment: &environment) else { return }
+            guard !respectingMath || lineNumber >= math.count || math[lineNumber] == nil else { return }
             let lineNS = line as NSString
             // Code first, and the emphasis pass is told to stay out of what it
             // found: inside backticks an asterisk is a character someone meant
@@ -212,16 +221,6 @@ struct Emphasis: Equatable {
         var index = end
         while index > 0, text.character(at: index - 1) == star { index -= 1 }
         return end - index
-    }
-
-    /// Mirrors `ChecklistTextView.recomputeMathResults`, including carrying
-    /// variables down the note, so the two agree on which lines are math.
-    private static func showsMathResult(_ line: String, environment: inout [String: MathExpression.Value]) -> Bool {
-        guard let node = MathExpression.parse(line) else { return false }
-        switch MathExpression.evaluate(node, environment: &environment) {
-        case .success: return true
-        case .failure(let error): return MathExpression.hint(for: error) != nil
-        }
     }
 
     // MARK: - Scanning

@@ -531,6 +531,33 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
 /// The text stays plain markdown on disk. Everything here is presentation and
 /// interaction: the file never holds anything you could not read in `cat`.
 final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManagerDelegate {
+    /// Asked first when Escape reaches the text view. Returning true means it
+    /// was used (Collect Clipboard stopping), so the panel stays open instead
+    /// of Escape's usual job of dismissing it. Set by AppDelegate.
+    static var escapeInterceptor: (() -> Bool)?
+
+    /// Told about every pasteboard write the editor makes (copy, cut, drag,
+    /// the whole-code-block copy), so Collect Clipboard can tell Jot's own
+    /// copies from ones made elsewhere by changeCount, exactly, rather than
+    /// by guessing from which app is frontmost. Set by AppDelegate.
+    static var didWritePasteboard: ((NSPasteboard) -> Void)?
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let wrote = super.writeSelection(to: pboard, types: types)
+        if wrote { Self.didWritePasteboard?(pboard) }
+        return wrote
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if Self.escapeInterceptor?() == true { return }
+        // Not `super`: NSTextView doesn't implement `cancelOperation:`, it
+        // only gets here because NSResponder declares it, so calling up
+        // throws "unrecognized selector" (caught by ./test-ui.sh). Handing it
+        // to the next responder is what AppKit would have done had this
+        // override not existed, so the panel still closes on Escape.
+        _ = nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
+    }
+
     /// Guards the styling pass against re-entering itself through the text
     /// storage delegate.
     private var isStyling = false
@@ -938,6 +965,23 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // note). No window: the headless tests, where the view is the editor.
         let isFocusedEditor = window == nil || window?.firstResponder === self
 
+        // Shift+Cmd+K starts or stops Collect Clipboard. Posted, like the
+        // chords below, because AppDelegate owns the collector and the model.
+        if flags == [.command, .shift], key == "k", isFocusedEditor {
+            NotificationCenter.default.post(name: .jotToggleClipboardCollection, object: nil)
+            return true
+        }
+        // Cmd+Return runs a `::command` line. Claimed only when the caret's
+        // line really is one, so Cmd+Return everywhere else is untouched.
+        if flags == [.command], isFocusedEditor, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+            let ns = string as NSString
+            let line = ns.substring(with: ns.lineRange(for: NSRange(location: min(selectedRange().location, ns.length), length: 0)))
+            if ExtensionHost.parseInvocation(line) != nil {
+                NotificationCenter.default.post(name: .jotRunExtensionCommand, object: self)
+                return true
+            }
+        }
+
         if flags == [.command, .shift], key == "v", isFocusedEditor {
             extractTextFromClipboardImage(nil)
             return true
@@ -1165,6 +1209,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         else { return false }
         pasteboard.clearContents()
         pasteboard.setString(body, forType: .string)
+        Self.didWritePasteboard?(pasteboard)
         return true
     }
 
@@ -1953,10 +1998,40 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
     }
 
     /// Where each image reference lands on screen, derived fresh from layout.
+    /// The characters inside the visible part of the view.
+    ///
+    /// Drawing helpers ask the layout manager about these only. Asking about
+    /// every line in the note (each math result's line rect, each image's
+    /// bounds, `numberOfGlyphs`) forced AppKit to regenerate glyphs and lay
+    /// out the whole note after every keystroke, which in a 3,000-line note
+    /// was most of the time typing took. AppKit's own drawing only ever
+    /// touches what's on screen; these now do the same.
+    func visibleCharacterRange() -> NSRange {
+        guard let layoutManager, let textContainer, let textStorage else { return NSRange(location: 0, length: 0) }
+        var rect = visibleRect
+        rect.origin.x -= textContainerInset.width
+        rect.origin.y -= textContainerInset.height
+        let glyphs = layoutManager.glyphRange(forBoundingRect: rect, in: textContainer)
+        let chars = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        // Widen to whole lines so a result or image on a partly visible line
+        // is still found.
+        let ns = textStorage.string as NSString
+        guard chars.location <= ns.length else { return chars }
+        return ns.lineRange(for: NSRange(location: chars.location, length: min(chars.length, ns.length - chars.location)))
+    }
+
     func placedImages() -> [PlacedImage] {
         guard let textStorage else { return [] }
         let ns = textStorage.string as NSString
-        return loadedImageReferences(touching: NSRange(location: 0, length: ns.length)).compactMap(placedImage(for:))
+        // From the top down to the bottom of the visible area, not the whole
+        // note: asking the layout manager about every image forced glyph
+        // generation and layout of everything below the caret after each
+        // keystroke. An image hangs below its markdown line, so one whose line
+        // has scrolled just above the top can still be on screen; nothing
+        // below the visible area is asked about.
+        let visible = visibleCharacterRange()
+        let scan = NSRange(location: 0, length: min(ns.length, NSMaxRange(visible)))
+        return loadedImageReferences(touching: scan).compactMap(placedImage(for:))
     }
 
     /// Where one loaded reference's image is drawn: at the reference's first
@@ -1984,6 +2059,17 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // Non-contiguous layout lays out only what is asked for. Asking for
+        // the rect being drawn, and only that, before anything paints keeps
+        // the cost bounded by the screen while making sure the glyphs exist
+        // when the text and the current-line band are drawn (an offscreen
+        // render drew the band with no text over it otherwise).
+        if let layoutManager, let textContainer {
+            var rect = dirtyRect
+            rect.origin.x -= textContainerInset.width
+            rect.origin.y -= textContainerInset.height
+            layoutManager.ensureLayout(forBoundingRect: rect, in: textContainer)
+        }
         drawGuide(in: dirtyRect)
         super.draw(dirtyRect)
         drawMathResults(in: dirtyRect)
@@ -2640,24 +2726,46 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         mathResults.map { SpokenMathResult(lineRange: $0.lineRange, text: $0.text, isHint: $0.isHint) }
     }
 
-    func recomputeMathResults() {
+    /// The margin's text, top to bottom, for tests.
+    var mathResultTextsForTesting: [String] { mathResults.map(\.text) }
+
+    /// The note's math, evaluated once per text. Styling (for emphasis) and
+    /// the margin both need it on every keystroke; they used to compute it
+    /// separately. Keyed by the text itself, so it can never be stale.
+    private var mathCache: (text: String, results: [MathExpression.LineResult?])?
+
+    private func documentMath(_ ns: NSString) -> [MathExpression.LineResult?] {
+        let text = ns as String
+        if let mathCache, mathCache.text == text { return mathCache.results }
+        let results = MathExpression.evaluateLines(MathExpression.lines(of: ns))
+        mathCache = (text, results)
+        return results
+    }
+
+    /// `reusingCache` is only for the keystroke path, where the styling pass
+    /// a moment earlier evaluated this exact text. Every other caller (rates
+    /// arriving, a setting changing) recomputes from scratch, since results
+    /// also depend on state outside the text.
+    func recomputeMathResults(reusingCache: Bool = false) {
         defer { mathSpeech.resultsUpdated(spokenMathResults) }
+        if !reusingCache { mathCache = nil }
         // Math results are a parse of the text, so they stay out of a code
         // block like every other parser.
         guard let textStorage, !isCodeMode else { mathResults = []; return }
         let ns = textStorage.string as NSString
-        var environment: [String: MathExpression.Value] = [:]
+        var ranges: [NSRange] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines, .substringNotRequired]) { _, lineRange, _, _ in
+            ranges.append(lineRange)
+        }
+        // One shared document pass (variables, totals, functions), so this
+        // and `Emphasis.showsMathResult` can never disagree about which
+        // lines are math.
         var results: [(NSRange, String, Bool)] = []
-
-        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines]) { line, lineRange, _, _ in
-            guard let line, let node = MathExpression.parse(line) else { return }
-            switch MathExpression.evaluate(node, environment: &environment) {
-            case .success(let value):
-                results.append((lineRange, MathExpression.format(value), false))
-            case .failure(let error):
-                guard let hint = MathExpression.hint(for: error) else { return }
-                results.append((lineRange, hint, true))
-            }
+        let math = documentMath(ns)
+        lastMathLines = math.map { $0 != nil }
+        for (range, result) in zip(ranges, math) {
+            guard let result else { continue }
+            results.append((range, result.text, result.isHint))
         }
         mathResults = results
     }
@@ -2677,12 +2785,17 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
             .foregroundColor: ink.secondary,
         ]
 
+        // Results on screen only: see `visibleCharacterRange`. The visible
+        // rect, not `dirtyRect`, because `mathHintRects` is also what clicks
+        // are hit-tested against and must cover every hint the user can see.
+        let visible = visibleCharacterRange()
         for (lineRange, text, isHint) in mathResults {
+            guard NSIntersectionRange(lineRange, visible).length > 0 else { continue }
             let attributes = isHint ? hintAttributes : resultAttributes
             let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 || lineRange.length == 0 else { continue }
+            guard glyphRange.length > 0 else { continue }
             let fragment = layoutManager.lineFragmentUsedRect(
-                forGlyphAt: min(glyphRange.location, max(0, layoutManager.numberOfGlyphs - 1)),
+                forGlyphAt: glyphRange.location,
                 effectiveRange: nil
             )
             var lineRect = fragment
@@ -2871,7 +2984,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         undoManager?.removeAllActions()
     }
 
-    func recomputeLinkMatches() {
+    func recomputeLinkMatches(editedRange: NSRange? = nil, delta: Int = 0) {
         // Overriding an NSTextView designated initializer to wire this up
         // once broke the plain `ChecklistTextView()` initializer every
         // production call site relies on — Swift stops synthesizing a
@@ -2880,7 +2993,11 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // sidesteps that entirely.
         if layoutManager?.delegate !== self { layoutManager?.delegate = self }
         guard let textStorage, !isCodeMode else { linkMatches = []; return }
-        linkMatches = LinkShrink.matches(in: textStorage.string)
+        if let editedRange {
+            linkMatches = LinkShrink.updating(linkMatches, in: textStorage.string, editedRange: editedRange, delta: delta)
+        } else {
+            linkMatches = LinkShrink.matches(in: textStorage.string)
+        }
     }
 
     /// Swaps in the layout manager that draws backgrounds at text height.
@@ -2896,7 +3013,14 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
     /// `recomputeLinkMatches`.
     func installBackgroundLayoutManager() {
         guard let textContainer, textStorage?.length ?? 0 == 0 else { return }
-        textContainer.replaceLayoutManager(TextHeightBackgroundLayoutManager())
+        let manager = TextHeightBackgroundLayoutManager()
+        // Lay out only what's needed, as TextEdit does for large documents.
+        // With contiguous layout every keystroke invalidated, and AppKit then
+        // re-laid out, everything from the edit to the end of the note; in a
+        // 3,000-line note that background layout was most of the CPU spent
+        // typing near the top.
+        manager.allowsNonContiguousLayout = true
+        textContainer.replaceLayoutManager(manager)
     }
 
     /// Folds every collapsed link's scheme and path out of the glyph stream
@@ -2922,6 +3046,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         let whole = NSRange(location: 0, length: ns.length)
         let target = range.map { NSIntersectionRange($0, whole) } ?? whole
 
+        textStorage.beginEditing()
         for match in linkMatches {
             guard match.range.location + match.range.length <= ns.length else { continue }
             guard range == nil || NSIntersectionRange(match.range, target).length > 0 else { continue }
@@ -2937,6 +3062,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
             )
         }
 
+        textStorage.endEditing()
         layoutManager.invalidateGlyphs(forCharacterRange: target, changeInLength: 0, actualCharacterRange: nil)
         layoutManager.invalidateLayout(forCharacterRange: target, actualCharacterRange: nil)
     }
@@ -3197,36 +3323,99 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         guard !isStyling, editedMask.contains(.editedCharacters) else { return }
         let codeModeChanged = codeModeDidChange()
         applyListModeIfNeeded()
-        // Title styling spans the first line, which an edit anywhere can change
-        // the extent of, so restyle the whole note when that mode is on. The
-        // same goes for the edit that adds or removes the code keyword: every
-        // other line has to pick up (or drop) the code treatment.
+        // Which lines to restyle. A code-mode flip changes every line, so
+        // that restyles everything. Otherwise: the lines the edit touched,
+        // the first line when it is styled as a title, and any LATER line
+        // whose math status flipped (a variable defined or removed here can
+        // turn a later `2*3*4` from emphasis into math, and back). Nothing
+        // looks upward, so earlier lines never need it.
         //
-        // Below the title/code cases, restyling still can't stop at
-        // `editedRange` alone: `Emphasis.matches` threads a math environment
-        // top to bottom, so a variable defined or removed here can flip
-        // whether a LATER line reads as math or as emphasis, and that later
-        // line's font never gets touched unless it's inside this pass's
-        // target too. Emphasis-styled content is the only thing that depends
-        // on an earlier line this way, so the target widens to the rest of
-        // the note — never backward, since nothing here looks upward — rather
-        // than paying for a full-note restyle on every keystroke.
+        // This used to restyle from the edit to the end of the note on every
+        // keystroke. Rewriting attributes invalidates glyphs and layout, so
+        // in a long note AppKit then regenerated everything below the caret:
+        // most of what typing cost once the parsing itself was fast.
+        let ns = textStorage.string as NSString
+        mathCache = nil
+        // Code notes have no math, so they don't pay for evaluating it.
+        let newMath = isCodeMode ? [] : documentMath(ns)
         let target: NSRange?
-        if stylesFirstLineAsTitle || codeModeChanged {
+        if codeModeChanged {
             target = nil
         } else {
-            target = NSRange(location: editedRange.location, length: textStorage.length - editedRange.location)
+            target = Self.restyleRange(
+                in: ns,
+                editedRange: editedRange,
+                oldMathLines: lastMathLines,
+                newMathLines: newMath.map { $0 != nil },
+                includeFirstLine: stylesFirstLineAsTitle
+            )
         }
+        lastMathLines = newMath.map { $0 != nil }
         applyChecklistStyling(in: target)
-        recomputeMathResults()
-        recomputeLinkMatches()
+        recomputeMathResults(reusingCache: true)
+        // A code-mode flip changes every line's treatment, so that rescans all.
+        if codeModeChanged {
+            recomputeLinkMatches()
+        } else {
+            recomputeLinkMatches(editedRange: editedRange, delta: delta)
+        }
         // Deferred like `applyListModeIfNeeded`: folding forces glyph
         // generation, and the text storage is still inside its own
         // beginEditing/endEditing bracket here — AppKit raises
         // NSInternalInconsistencyException if glyph generation is forced
-        // before that bracket closes.
-        DispatchQueue.main.async { [weak self] in self?.applyLinkFolding() }
+        // before that bracket closes. Only the restyled lines are refolded.
+        DispatchQueue.main.async { [weak self] in self?.applyLinkFolding(in: target) }
         needsDisplay = true
+    }
+
+    /// Which lines were math after the last edit, so the next edit can tell
+    /// which later lines changed status. Empty until the first edit, which
+    /// then compares against nothing and restyles only what it touched;
+    /// every other entry point (`setText`, a note switch) restyles in full.
+    private var lastMathLines: [Bool] = []
+
+    /// The range to restyle after one edit: the lines the edit touched, plus
+    /// (optionally) the first line, plus every later line whose math status
+    /// differs between `oldMathLines` and `newMathLines`. Lines after the edit
+    /// are compared from the end of the note, since their text is unchanged
+    /// and only their position shifted. Pure, so tests can pin it down.
+    static func restyleRange(
+        in ns: NSString,
+        editedRange: NSRange,
+        oldMathLines: [Bool],
+        newMathLines: [Bool],
+        includeFirstLine: Bool
+    ) -> NSRange {
+        let length = ns.length
+        let start = min(editedRange.location, length)
+        let clampedEdit = NSRange(location: start, length: min(editedRange.length, length - start))
+        let edited = ns.lineRange(for: clampedEdit)
+        var result = edited
+        if includeFirstLine {
+            result = NSUnionRange(result, ns.lineRange(for: NSRange(location: 0, length: 0)))
+        }
+        guard !oldMathLines.isEmpty else { return result }
+
+        var lineRanges: [NSRange] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: length), options: [.byLines, .substringNotRequired]) { _, range, enclosing, _ in
+            lineRanges.append(enclosing.length > 0 ? enclosing : range)
+        }
+        guard lineRanges.count == newMathLines.count else {
+            // Line splitting disagreed with the math pass (shouldn't happen):
+            // fall back to the old behaviour, edit to end.
+            return NSUnionRange(result, NSRange(location: edited.location, length: length - edited.location))
+        }
+        let editEnd = NSMaxRange(edited)
+        var k = 1
+        while k <= lineRanges.count, k <= oldMathLines.count {
+            let line = lineRanges[lineRanges.count - k]
+            if line.location < editEnd { break }
+            if oldMathLines[oldMathLines.count - k] != newMathLines[newMathLines.count - k] {
+                result = NSUnionRange(result, line)
+            }
+            k += 1
+        }
+        return result
     }
 
     /// Restyles the lines touching `range`, or the whole note when nil.
@@ -3236,7 +3425,17 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
     func applyChecklistStyling(in range: NSRange? = nil) {
         guard let textStorage, !isStyling else { return }
         isStyling = true
-        defer { isStyling = false }
+        // One edit for the whole pass. Without the bracket every
+        // setAttributes/addAttribute below was its own text-storage edit, and
+        // each one ran AppKit's font-fixing pass (`fixFontAttributeInRange:`)
+        // again; on a 3,000-line note that alone made a full restyle take
+        // ~165 ms and a keystroke near the top several hundred (measured,
+        // see antinote-research/jot-comparison/performance.md).
+        textStorage.beginEditing()
+        defer {
+            textStorage.endEditing()
+            isStyling = false
+        }
 
         let ns = textStorage.string as NSString
         let whole = NSRange(location: 0, length: ns.length)
@@ -3442,7 +3641,7 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // `baseFont`, so `## text with **bold**` keeps its heading size and
         // only gains the weight, and a bold word on the auto-title line stays
         // title-sized. Whatever painted that font has to have painted it first.
-        let emphases = Emphasis.matches(in: ns)
+        let emphases = Emphasis.matches(in: ns, math: documentMath(ns))
         var boldLines: [NSRange] = []
         for emphasis in emphases {
             let content = NSIntersectionRange(emphasis.contentRange, target)

@@ -14,6 +14,13 @@ struct NoteStore {
     private static let legacyDomain = "com.example.StickyNotes"
     private static let legacyKey = "saved_notes"
 
+    /// Notes still waiting in the pre-file `UserDefaults` storage, which
+    /// the first load will migrate. Read before anything loads.
+    static var hasLegacyNotes: Bool {
+        guard ProcessInfo.processInfo.environment["JOT_NOTES_FILE"] == nil else { return false }
+        return UserDefaults(suiteName: legacyDomain)?.object(forKey: legacyKey) != nil
+    }
+
     /// `allowsLegacyMigration` exists so tests can point at a temporary file
     /// without silently importing (and then rewriting) the user's real notes.
     private let allowsLegacyMigration: Bool
@@ -129,7 +136,8 @@ struct NoteStore {
     }
 
     /// Writes atomically, so an interrupted save cannot truncate the file.
-    func save(_ notes: [Note]) {
+    @discardableResult
+    func save(_ notes: [Note]) -> Bool {
         let notes = notes.isEmpty ? [Note()] : notes
         do {
             try FileManager.default.createDirectory(
@@ -138,9 +146,18 @@ struct NoteStore {
             )
             let data = try JSONEncoder().encode(notes)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             NSLog("Jot: failed to save notes to \(fileURL.path): \(error)")
+            return false
         }
+    }
+
+    /// Where Recently Deleted lives: beside the notes file, so whatever
+    /// redirects the notes (a test's temp file, `JOT_NOTES_FILE`) redirects
+    /// the trash with it. A test store can never write into the real trash.
+    var trashFileURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("trash.json")
     }
 
     var backupFileURL: URL {
@@ -176,6 +193,65 @@ struct NoteStore {
             try? data.write(to: dated, options: .atomic)
         }
         pruneBackups()
+    }
+
+    // MARK: - Restoring
+
+    /// One restorable copy in `Backups/`.
+    struct Backup: Equatable {
+        let url: URL
+        let date: Date
+        let noteCount: Int
+        /// Taken just before an earlier restore, so that restore can be undone.
+        let isPreRestore: Bool
+    }
+
+    /// Prefix for the copy of the live notes written just before a restore.
+    /// Not `notes-`, so the ten-copy rotation never prunes the one thing that
+    /// undoes a restore; they get their own, smaller rotation instead.
+    static let preRestorePrefix = "prerestore-"
+    static let preRestoreKept = 5
+
+    /// Every readable dated backup, newest first. Unreadable files are
+    /// skipped rather than offered, since restoring one could only fail.
+    func backups() -> [Backup] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: backupDirectoryURL, includingPropertiesForKeys: nil)) ?? []
+        var result: [Backup] = []
+        for url in files where url.pathExtension == "json" {
+            let name = url.deletingPathExtension().lastPathComponent
+            let isPre = name.hasPrefix(Self.preRestorePrefix)
+            guard isPre || name.hasPrefix("notes-") else { continue }
+            let stamp = String(name.dropFirst(isPre ? Self.preRestorePrefix.count : "notes-".count))
+            guard let date = Self.timestampFormatter.date(from: stamp),
+                  let data = try? Data(contentsOf: url),
+                  let notes = try? JSONDecoder().decode([Note].self, from: data)
+            else { continue }
+            result.append(Backup(url: url, date: date, noteCount: notes.filter { !$0.isBlank }.count, isPreRestore: isPre))
+        }
+        return result.sorted { $0.date > $1.date }
+    }
+
+    /// Reads `backup` and, before handing it back, keeps a copy of `current`
+    /// so the restore itself can be undone from the same menu. Throws if the
+    /// backup can't be read; nothing is written in that case.
+    func restore(_ backup: Backup, replacing current: [Note], now: Date = Date()) throws -> [Note] {
+        let notes = try JSONDecoder().decode([Note].self, from: Data(contentsOf: backup.url))
+        guard !notes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        if current.contains(where: { !$0.isBlank }) {
+            try FileManager.default.createDirectory(at: backupDirectoryURL, withIntermediateDirectories: true)
+            let stamp = Self.timestampFormatter.string(from: now)
+            var target = backupDirectoryURL.appendingPathComponent("\(Self.preRestorePrefix)\(stamp).json")
+            var n = 2
+            while FileManager.default.fileExists(atPath: target.path) {
+                target = backupDirectoryURL.appendingPathComponent("\(Self.preRestorePrefix)\(stamp)-\(n).json"); n += 1
+            }
+            try JSONEncoder().encode(current).write(to: target, options: .atomic)
+            let pre = ((try? FileManager.default.contentsOfDirectory(at: backupDirectoryURL, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.lastPathComponent.hasPrefix(Self.preRestorePrefix) }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for stale in pre.dropFirst(Self.preRestoreKept) { try? FileManager.default.removeItem(at: stale) }
+        }
+        return notes
     }
 
     private func pruneBackups() {

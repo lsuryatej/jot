@@ -79,7 +79,12 @@ private func contextMenuSuites() {
 
         for item in appended(view) where !item.isSeparatorItem && item.target !== view {
             check(item.target === EditorContextMenu.shared, "\(item.title) goes through the shared handler")
-            EditorContextMenu.shared.perform(item)
+            // Through the item's own selector, the way AppKit fires it. Calling
+            // the Swift method directly once hid a selector that pointed at
+            // NSObject's `performSelector:` and crashed on every real click.
+            guard let action = item.action else { check(false, "\(item.title) has an action"); continue }
+            check((item.target as? NSObject)?.responds(to: action) == true, "\(item.title)'s selector is the handler's own")
+            _ = (item.target as? NSObject)?.perform(action, with: item)
         }
         equal(posted, [
             "JotRequestTextSize: bigger",

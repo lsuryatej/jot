@@ -13,7 +13,7 @@ on:
 
 jobs:
   brew-install:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Install via the real published command
         run: brew install lsuryatej/jot/jot

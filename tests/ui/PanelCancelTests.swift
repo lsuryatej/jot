@@ -145,5 +145,30 @@ func runPanelCancelTests() {
             sendKey(panel, characters: "\u{1b}", keyCode: 53)
             check(!panel.isVisible, "Escape still dismisses the note, exactly as before the Cmd+period fix")
         }
+
+        suite("Escape is used by Collect Clipboard first, and still closes the note otherwise") {
+            let (panel, fixtures) = makePanelUnderTest()
+            defer {
+                ChecklistTextView.escapeInterceptor = nil
+                panel.orderOut(nil)
+                try? FileManager.default.removeItem(at: fixtures.directory)
+            }
+            var intercepted = 0
+            var collecting = true
+            ChecklistTextView.escapeInterceptor = {
+                guard collecting else { return false }
+                intercepted += 1
+                collecting = false
+                return true
+            }
+            bringUpAndWaitUntilKey(panel)
+            panel.focusEditor()
+            pump(0.1)
+            sendKey(panel, characters: "\u{1b}", keyCode: 53)
+            equal(intercepted, 1, "the first Escape went to the collector")
+            check(panel.isVisible, "and the note stayed open")
+            sendKey(panel, characters: "\u{1b}", keyCode: 53)
+            check(!panel.isVisible, "the next Escape, with nothing collecting, closes it as before")
+        }
     }
 }

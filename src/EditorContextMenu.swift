@@ -72,7 +72,7 @@ final class EditorContextMenu: NSObject {
     }
 
     private static func item(_ title: String, _ command: EditorCommand, _ view: ChecklistTextView) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(perform(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: title, action: #selector(performCommand(_:)), keyEquivalent: "")
         item.target = shared
         item.representedObject = Payload(command: command, noteID: view.noteID)
         return item
@@ -80,7 +80,10 @@ final class EditorContextMenu: NSObject {
 
     /// Posts the same requests the keyboard shortcuts do, carrying the note
     /// the menu was opened on so a Screen Edge card acts on itself.
-    @objc func perform(_ sender: NSMenuItem) {
+    /// Not `perform(_:)`: that name is NSObject's own `performSelector:`, so
+    /// `#selector(perform(_:))` resolved to it, the menu item's sender was
+    /// treated as a selector, and every command here crashed the app.
+    @objc func performCommand(_ sender: NSMenuItem) {
         guard let payload = sender.representedObject as? Payload else { return }
         let center = NotificationCenter.default
         switch payload.command {

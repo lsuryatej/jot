@@ -67,8 +67,8 @@ func clickToolbarItem(_ category: SettingsCategory, in window: NSWindow) {
         return
     }
     NSApp.sendAction(action, to: item.target, from: item)
-    // Longer than the resize animation, then until the frame stops moving.
-    pump(SettingsWindowLayout.resizeDuration + 0.1)
+    // A moment for the pane to draw, then until the frame stops moving.
+    pump(0.2)
     waitForStableFrame(window)
 }
 
@@ -235,7 +235,6 @@ func runSettingsWindowTests() {
                     continue
                 }
                 let expectedHeight = SettingsWindowLayout.contentHeight(
-                    forIdealHeight: geometry.document.height,
                     screenLimit: sizedWindow.screen.map {
                         $0.visibleFrame.height - (sizedWindow.frame.height - sizedWindow.contentLayoutRect.height)
                             - 2 * SettingsWindowLayout.screenMargin
@@ -244,35 +243,29 @@ func runSettingsWindowTests() {
                 equal(geometry.content.width, SettingsWindowLayout.paneWidth, "\(category.title): the width never changes")
                 equal(geometry.document.width, SettingsWindowLayout.paneWidth,
                       "\(category.title): the form lays out at the window's width, with nothing overflowing it")
-                // A point of tolerance: the ideal height is fractional for a
-                // pane with wrapped text, and the window rounds it up.
                 check(abs(geometry.content.height - expectedHeight) <= 1,
-                      "\(category.title): content is \(geometry.content.height)pt for a \(geometry.document.height)pt form")
-                if geometry.document.height <= SettingsWindowLayout.maxPaneHeight {
-                    check(geometry.visible.height + 1 >= geometry.document.height,
-                          "\(category.title): the whole form is visible without scrolling")
-                } else {
+                      "\(category.title): the window keeps its one fixed size (\(geometry.content.height)pt)")
+                // To look at every pane after a change: JOT_UI_SAVE_PANES=1 ./test-ui.sh
+                if ProcessInfo.processInfo.environment["JOT_UI_SAVE_PANES"] != nil, let content = sizedWindow.contentView {
+                    print("         saved \(saveRender(content, named: "pane-\(category.rawValue)") ?? "nothing")")
+                }
+                if geometry.document.height > geometry.content.height + 1 {
                     check(geometry.visible.height < geometry.document.height,
-                          "\(category.title): taller than the cap, so it scrolls inside the window")
+                          "\(category.title): more than fits, so it scrolls inside the window")
                 }
                 equal(sizedWindow.frame.maxY, top, "\(category.title): the top edge stays put")
                 equal(sizedWindow.frame.minX, left, "\(category.title): the left edge stays put")
             }
 
-            // A change inside a pane resizes too: an edge mode adds the Edge
-            // and Width rows to General.
+            // A change inside a pane no longer resizes the window: an edge mode
+            // adds the Edge and Width rows to General, and General scrolls if
+            // they don't fit.
             clickToolbarItem(.general, in: sizedWindow)
-            let before = sizedWindow.contentLayoutRect.height
+            let before = sizedWindow.frame
             geometryFixtures.settings.displayMode = DisplayMode.allCases.first { $0.isEdgeDocked } ?? .floating
-            pump(SettingsWindowLayout.resizeDuration + 0.2)
+            pump(0.3)
             waitForStableFrame(sizedWindow)
-            if let geometry = paneGeometry(sized) {
-                check(geometry.content.height > before, "General grows when an edge mode adds rows")
-                check(abs(geometry.content.height - geometry.document.height.rounded(.up)) <= 1,
-                      "and fits them exactly (\(geometry.content.height) for \(geometry.document.height))")
-            } else {
-                check(false, "General's form is measurable after the mode change")
-            }
+            equal(sizedWindow.frame, before, "adding rows to General leaves the window exactly where and as big as it was")
         }
 
         // MARK: D — the last pane is restored

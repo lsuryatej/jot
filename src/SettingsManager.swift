@@ -665,7 +665,17 @@ enum ScreenEdge: String, CaseIterable, Identifiable {
 /// User preferences. These are small and non-critical, so UserDefaults is the
 /// right home for them — unlike the notes themselves, which moved to a file.
 final class SettingsManager: ObservableObject {
-    static let shared = SettingsManager()
+    /// `JOT_DEFAULTS_SUITE` points a development run at its own settings
+    /// domain, the same safety `JOT_NOTES_FILE` gives the notes: a second
+    /// copy launched to check a change must not rewrite the preferences of
+    /// the copy someone is actually using.
+    static let shared: SettingsManager = {
+        if let suite = ProcessInfo.processInfo.environment["JOT_DEFAULTS_SUITE"],
+           let defaults = UserDefaults(suiteName: suite) {
+            return SettingsManager(defaults: defaults)
+        }
+        return SettingsManager()
+    }()
 
     /// Renaming the app changed the bundle ID this app's `UserDefaults.standard`
     /// resolves to, which is a completely separate on-disk domain — so without
@@ -705,6 +715,8 @@ final class SettingsManager: ObservableObject {
         static let codeKeyword    = "codeKeyword"
         static let fetchesLiveRates = "fetchesLiveCurrencyRates"
         static let checksForUpdates = "checksForUpdates"
+        static let trashRetention = "trashRetention"
+        static let extensionsEnabled = "extensionsEnabled"
         static let noteFontName   = "noteFontName"
         static let noteFontSize   = "noteFontSize"
         static let letterSpacing  = "letterSpacing"
@@ -726,7 +738,7 @@ final class SettingsManager: ObservableObject {
         ]
     }
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     /// Mirrors System Settings > Accessibility > Display > Increase Contrast,
     /// kept live by `accessibilityDisplayOptionsDidChangeNotification`. Not
@@ -887,6 +899,19 @@ final class SettingsManager: ObservableObject {
         return trimmed.isEmpty ? CodeBlock.defaultKeyword : trimmed
     }
 
+    /// How long Recently Deleted keeps a deleted note. Thirty days matches
+    /// what macOS Notes does, which is the expectation most people bring.
+    @Published var trashRetention: TrashRetention {
+        didSet { defaults.set(trashRetention.rawValue, forKey: Key.trashRetention) }
+    }
+
+    /// Command extensions run user-supplied JavaScript, so they are off until
+    /// someone turns them on. Even on, they get no network, no files and no
+    /// timers: see `ExtensionHost`.
+    @Published var extensionsEnabled: Bool {
+        didSet { defaults.set(extensionsEnabled, forKey: Key.extensionsEnabled) }
+    }
+
     /// The only network call this app makes by default is none at all.
     /// Off means every currency conversion uses the last cached rate (or the
     /// built-in snapshot, on a fresh install) and nothing is ever fetched.
@@ -1003,6 +1028,8 @@ final class SettingsManager: ObservableObject {
         self.codeKeyword = defaults.string(forKey: Key.codeKeyword) ?? CodeBlock.defaultKeyword
         self.fetchesLiveCurrencyRates = defaults.object(forKey: Key.fetchesLiveRates) as? Bool ?? false
         self.checksForUpdates = defaults.object(forKey: Key.checksForUpdates) as? Bool ?? true
+        self.trashRetention = TrashRetention(rawValue: defaults.string(forKey: Key.trashRetention) ?? "") ?? .default
+        self.extensionsEnabled = defaults.object(forKey: Key.extensionsEnabled) as? Bool ?? false
 
         let rawEdge = defaults.string(forKey: Key.screenEdge) ?? ScreenEdge.right.rawValue
         self.screenEdge = ScreenEdge(rawValue: rawEdge) ?? .right
