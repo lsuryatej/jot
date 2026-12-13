@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// One model shared by every container. The panel and the popover are
     /// separate hosting views, so a per-view @StateObject would give each its
     /// own note list and let the two drift apart.
-    private let notesManager = NotesManager()
+    private let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
 
     private let hotKey = HotKeyController()
     private let appleNotes = AppleNotesSync()
@@ -112,8 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         // A beat after launch, so it lands over the note rather than racing
         // the panel's own first appearance.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [settings] in
-            WhatsNewWindowController.showIfNeeded(defaults: settings.defaults)
+        // Decided now, shown a beat later: quitting within that beat must
+        // still record that this version has been seen.
+        let whatsNew = WhatsNewWindowController.consume(defaults: settings.defaults)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            whatsNew.map(WhatsNewWindowController.show)
         }
         for url in pendingURLs { integrations.handle(url) }
         pendingURLs = []
@@ -342,9 +345,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // re-resolves fonts and colours mid-word for no visible benefit.
         // Debounce first, then derive: deriving on every keystroke and
         // debouncing the result still did the derivation at typing speed.
+        //
+        // Only theme notes' text goes through, compared before the debounce:
+        // typing in an ordinary note used to restart the timer on every
+        // keystroke and hold a saved theme back until the typing paused.
+        // `isActive` reads first lines only, so this stays cheap.
         notesManager.$notes
+            .map { notes in notes.lazy.map(\.text).filter(ThemeNote.isActive) }
+            .map(Array.init)
+            .removeDuplicates()
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
-            .map { ThemeNote.active(in: $0) }
+            .map { texts in texts.reversed().lazy.compactMap(ThemeNote.parse).first }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] theme in self?.settings.themeOverride = theme }
@@ -437,7 +448,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Undoable through Edit › Undo Delete Note; see `NotesManager.deleteNote`.
     private func deleteNote(id: UUID?) {
         guard let index = deletionIndex(for: id) else { return }
-        notesManager.deleteNote(at: index)
+        guard notesManager.deleteNote(at: index) else {
+            guard notesManager.canDeleteNote(at: index) else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "The note wasn't deleted"
+            alert.informativeText = "Jot couldn't save a copy to Recently Deleted, so the note is still here. Check that there is free space on your Mac, then try again."
+            alert.runModal()
+            return
+        }
     }
 
     // MARK: - Text size

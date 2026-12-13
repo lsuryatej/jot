@@ -308,9 +308,12 @@ restore" entry in the same list, so a restore can always be undone.
 **Collect Clipboard.** **Shift+Cmd+K** turns the current note into an
 inbox: everything you copy in other apps is added to it on its own line,
 with a running count in the footer. Copying the same thing twice in a row
-adds it once. Anything a password manager copies is skipped, whether it
-marks the copy as private (1Password, Bitwarden) or not (Apple's Passwords
-app, Keychain Access), and so are Jot's own copies. **Esc** or Shift+Cmd+K
+adds it once. Jot skips copies marked private (1Password and Bitwarden mark
+theirs), copies made while a known password manager is the front app
+(including Apple's Passwords app and Keychain Access, which don't mark
+theirs), and its own copies. A password copied from somewhere Jot can't
+recognise, such as a menu bar password manager it doesn't know, can still
+be collected, so stop collecting before copying secrets. **Esc** or Shift+Cmd+K
 again stops it.
 
 **Export as Markdown.** Export Note or Export All Notes writes `.md` files

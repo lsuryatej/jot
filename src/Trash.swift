@@ -93,7 +93,10 @@ struct TrashStore {
     }
 
     /// Writes atomically, so an interrupted save cannot truncate the file.
-    func save(_ items: [TrashedNote]) {
+    /// False when the write failed: callers that are about to drop the only
+    /// other copy of a note need to know.
+    @discardableResult
+    func save(_ items: [TrashedNote]) -> Bool {
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(),
@@ -101,8 +104,10 @@ struct TrashStore {
             )
             let data = try Self.encoder.encode(items)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             NSLog("Jot: failed to save trash to \(fileURL.path): \(error)")
+            return false
         }
     }
 

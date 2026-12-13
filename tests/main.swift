@@ -71,6 +71,7 @@ runRestyleRangeTests()
 runNetworkDisclosureTests()
 runBackupRestoreTests()
 runWhatsNewTests()
+runReviewFixTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {

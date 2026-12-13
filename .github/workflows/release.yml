@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     outputs:
       version: ${{ steps.package.outputs.version }}
       sha256: ${{ steps.package.outputs.sha256 }}
@@ -135,7 +135,7 @@ jobs:
 
   smoke-test-install-sh:
     needs: [build, publish-release]
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: The stable download link serves this release
         run: |
@@ -183,7 +183,7 @@ jobs:
 
   smoke-test-brew:
     needs: [build, publish-release]
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Install via the real published command
         run: brew install lsuryatej/jot/jot

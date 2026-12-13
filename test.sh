@@ -131,6 +131,7 @@ OUT="$(mktemp -d)/NotesManagerTests"
     tests/NetworkDisclosureTests.swift \
     tests/BackupRestoreTests.swift \
     tests/WhatsNewTests.swift \
+    tests/ReviewFixTests.swift \
     src/WhatsNew.swift \
     tests/main.swift \
     -o "$OUT"

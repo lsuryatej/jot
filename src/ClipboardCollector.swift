@@ -128,6 +128,17 @@ final class ClipboardCollector {
         ownWrites.removeAll()
     }
 
+    /// Called when an app stops being the front app. A copy made in a
+    /// password manager and followed by a quick switch elsewhere would
+    /// otherwise reach the next tick with the new app in front and look like
+    /// an ordinary copy; anything copied since the last tick is written off
+    /// here instead, while the password manager is still the app it came
+    /// from. Later copies are collected as usual.
+    func appDidDeactivate(bundleID: String?) {
+        guard isRunning, let app = bundleID?.lowercased(), Self.passwordApps.contains(app) else { return }
+        lastChangeCount = source.changeCount
+    }
+
     /// Jot calls this right after it writes to the pasteboard, with the
     /// changeCount that write produced, so the copy isn't fed back in.
     func noteOwnWrite(changeCount: Int) {

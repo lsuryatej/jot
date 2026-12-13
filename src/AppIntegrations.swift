@@ -63,6 +63,13 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             .store(in: &cancellables)
 
         collector.onCollect = { [weak self] item in self?.collect(item) }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier
+            self?.collector.appDidDeactivate(bundleID: id)
+        }
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(toggleClipboardCollection(_:)), name: .jotToggleClipboardCollection, object: nil)

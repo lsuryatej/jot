@@ -9,11 +9,12 @@ final class WhatsNewWindowController: NSObject, NSWindowDelegate {
     private static var current: WhatsNewWindowController?
     private let window: NSWindow
 
-    /// Shows the window if this launch is the first of a new feature version.
-    static func showIfNeeded(defaults: UserDefaults) {
+    /// What to show if this launch is the first of a new feature version,
+    /// recorded as seen as it's decided.
+    static func consume(defaults: UserDefaults) -> (items: [WhatsNew.Item], version: String)? {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        guard let items = WhatsNew.consume(defaults: defaults, appVersion: version) else { return }
-        show(items: items, version: WhatsNew.featureVersion(of: version) ?? version)
+        guard let items = WhatsNew.consume(defaults: defaults, appVersion: version) else { return nil }
+        return (items, WhatsNew.featureVersion(of: version) ?? version)
     }
 
     static func show(items: [WhatsNew.Item], version: String) {

@@ -16,6 +16,7 @@ MainActor.assumeIsolated {
     // instead of finding the data waiting under the old name.
     NoteStore.migrateStorageDirectoryIfNeeded()
     WhatsNew.notesExistedAtLaunch = FileManager.default.fileExists(atPath: NoteStore.defaultFileURL().path)
+        || NoteStore.hasLegacyNotes
 
     let application = NSApplication.shared
     let delegate = AppDelegate()

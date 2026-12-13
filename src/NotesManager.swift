@@ -177,9 +177,13 @@ final class NotesManager: ObservableObject {
         store: NoteStore = NoteStore(),
         trashStore: TrashStore? = nil,
         saveDebounce: TimeInterval = 0.6,
-        reminderScheduler: ReminderScheduling = SystemReminderScheduler()
+        reminderScheduler: ReminderScheduling = SystemReminderScheduler(),
+        trashRetention: TrashRetention = .default
     ) {
         self.store = store
+        // Before the purge below: purging with the default 30 days first
+        // would delete what a saved "Never" or "90 days" was keeping.
+        self.trashRetention = trashRetention
         self.trashStore = trashStore ?? TrashStore(fileURL: store.trashFileURL)
         self.saveDebounce = saveDebounce
         self.reminderScheduler = reminderScheduler
@@ -301,10 +305,11 @@ final class NotesManager: ObservableObject {
     /// one the user was reading; if that is the note deleted, the next one
     /// takes its place, or the previous one when it was last. The only note
     /// is never removed, just emptied, so the model always has a note.
-    func deleteNote(at index: Int) {
+    @discardableResult
+    func deleteNote(at index: Int) -> Bool {
         guard canDeleteNote(at: index) else {
             flush()
-            return
+            return false
         }
         let id = notes[index].id
         let now = Date()
@@ -315,15 +320,20 @@ final class NotesManager: ObservableObject {
             pendingReminders: (scheduledReminderDates[id] ?? [:]).filter { $0.value > now }
         )
         // Recently Deleted keeps it beyond this session's undo stack, which
-        // is gone on quit.
-        moveToTrash(notes[index], at: index)
+        // is gone on quit. If that copy can't be written, the note stays:
+        // deleting it anyway would leave it only in memory.
+        guard moveToTrash(notes[index], at: index) else { return false }
         guard notes.count > 1 else {
-            // Never leave the model with nothing to address.
-            notes[index].text = ""
+            // Never leave the model with nothing to address. The blank note
+            // left behind gets an id of its own: keeping the deleted one's
+            // made the next thing written there share it, and deleting that
+            // too replaced the first note in Recently Deleted.
+            notes[index] = Note(fontName: notes[index].fontName, fontSize: notes[index].fontSize,
+                                cardHeight: notes[index].cardHeight)
             forgetTimerState(for: id)
             flush()
             registerUndo(restoring: deleted)
-            return
+            return true
         }
         // Which note the user is actually looking at, captured by identity
         // before the array shifts under it. Clamping the index alone was
@@ -353,6 +363,7 @@ final class NotesManager: ObservableObject {
         }
         flush()
         registerUndo(restoring: deleted)
+        return true
     }
 
     private func registerUndo(restoring deleted: DeletedNote) {
@@ -369,18 +380,17 @@ final class NotesManager: ObservableObject {
     /// so the undo is visible rather than happening somewhere off screen.
     /// Registers the redo, which is simply deleting it again.
     private func restore(_ deleted: DeletedNote) {
-        // Undoing a delete takes the note back out of Recently Deleted too,
-        // so it isn't listed there while it's in the notes again.
-        if trashedNotes.contains(where: { $0.id == deleted.note.id }) {
-            trashedNotes = TrashStore.removing(id: deleted.note.id, from: trashedNotes)
-            trashStore.save(trashedNotes)
-        }
         var note = deleted.note
         let position: Int
         if let existing = notes.firstIndex(where: { $0.id == note.id }), notes[existing].text.isEmpty {
             // The cleared only-note, still there and still empty: refill it.
             notes[existing] = note
             position = existing
+        } else if deleted.wasCleared, notes.count == 1, notes[0].text.isEmpty {
+            // The blank that replaced it, untouched since: the note takes its
+            // place rather than landing beside an empty one.
+            notes[0] = note
+            position = 0
         } else {
             if notes.contains(where: { $0.id == note.id }) {
                 // The cleared note has been written in since. Its new text is
@@ -407,7 +417,12 @@ final class NotesManager: ObservableObject {
             )
             scheduledReminderDates[note.id, default: [:]][source] = fireDate
         }
-        flush()
+        // Out of Recently Deleted too, so it isn't listed there while it's in
+        // the notes again, but only once the notes file has it.
+        if flush(), trashedNotes.contains(where: { $0.id == deleted.note.id }) {
+            trashedNotes = TrashStore.removing(id: deleted.note.id, from: trashedNotes)
+            trashStore.save(trashedNotes)
+        }
 
         // Redo finds the note by id, not by the index it had now: a note
         // added or removed in between would put a different note there.
@@ -905,11 +920,15 @@ final class NotesManager: ObservableObject {
     /// Blank notes are skipped by `TrashStore.adding`: there is nothing in
     /// them to get back, and purging empty notes on navigation would
     /// otherwise fill the trash with nothing.
-    private func moveToTrash(_ note: Note, at index: Int, now: Date = Date()) {
+    /// False only when the note needed keeping and `trash.json` couldn't be
+    /// written; the in-memory list is left as it was then.
+    private func moveToTrash(_ note: Note, at index: Int, now: Date = Date()) -> Bool {
         let added = TrashStore.adding(note, at: index, now: now, to: trashedNotes)
-        guard added != trashedNotes else { return }
-        trashedNotes = TrashStore.purged(added, retention: trashRetention, now: now)
-        trashStore.save(trashedNotes)
+        guard added != trashedNotes else { return true }
+        let updated = TrashStore.purged(added, retention: trashRetention, now: now)
+        guard trashStore.save(updated) else { return false }
+        trashedNotes = updated
+        return true
     }
 
     /// Puts a deleted note back where it was (or at the end, if the list has
@@ -919,22 +938,37 @@ final class NotesManager: ObservableObject {
     @discardableResult
     func restoreTrashed(id: UUID) -> Bool {
         guard let item = trashedNotes.first(where: { $0.id == id }) else { return false }
-        trashedNotes = TrashStore.removing(id: id, from: trashedNotes)
-        trashStore.save(trashedNotes)
+        let before = (notes, currentIndex)
         // A lone blank note is a placeholder, not something the user wrote;
         // replacing it keeps a restore from leaving an empty note behind.
         if notes.count == 1, notes[0].isBlank {
             notes = [item.note]
             currentIndex = 0
-        } else if notes.contains(where: { $0.id == id }) {
-            // Already back (restored from a backup, say): just show it.
-            currentIndex = notes.firstIndex(where: { $0.id == id }) ?? currentIndex
+        } else if let live = notes.firstIndex(where: { $0.id == id }) {
+            if notes[live].text == item.note.text {
+                // Already back (restored from a backup, say): just show it.
+                currentIndex = live
+            } else {
+                // The same note with different text: both are kept, the
+                // deleted version beside the live one as a note of its own.
+                let copy = Note(text: item.note.text, fontName: item.note.fontName,
+                                fontSize: item.note.fontSize, cardHeight: item.note.cardHeight)
+                let at = min(live + 1, notes.count)
+                notes.insert(copy, at: at)
+                currentIndex = at
+            }
         } else {
             let at = min(max(0, item.originalIndex), notes.count)
             notes.insert(item.note, at: at)
             currentIndex = at
         }
-        flush()
+        // The Recently Deleted copy goes only once the notes file has the note.
+        guard flush() else {
+            (notes, currentIndex) = before
+            return false
+        }
+        trashedNotes = TrashStore.removing(id: id, from: trashedNotes)
+        trashStore.save(trashedNotes)
         return true
     }
 
@@ -1011,11 +1045,14 @@ final class NotesManager: ObservableObject {
 
     /// Writes immediately, cancelling any debounced save. Called on navigation
     /// and on app termination.
-    func flush() {
+    /// False when the notes file couldn't be written.
+    @discardableResult
+    func flush() -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
-        store.save(notes)
+        let saved = store.save(notes)
         onPersist?(notes)
+        return saved
     }
 
     /// Purge and write. Called when the app is quitting.

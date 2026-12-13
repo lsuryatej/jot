@@ -34,7 +34,7 @@ enum WhatsNew {
                  detail: "Deleted notes are kept for 30 days. Bring one back from Recently Deleted in the menu bar icon's right-click menu."),
             Item(symbol: "doc.on.clipboard",
                  title: "Collect Clipboard  \u{21E7}\u{2318}K",
-                 detail: "Everything you copy in other apps lands in the current note, one per line. Passwords are skipped. Esc stops."),
+                 detail: "Everything you copy in other apps lands in the current note, one per line. Copies made in password managers are skipped. Esc stops."),
             Item(symbol: "sum",
                  title: "Totals and functions",
                  detail: "Write total, avg or count under a column of numbers. sqrt, round, min, max and log work too."),

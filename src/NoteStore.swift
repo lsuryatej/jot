@@ -14,6 +14,13 @@ struct NoteStore {
     private static let legacyDomain = "com.example.StickyNotes"
     private static let legacyKey = "saved_notes"
 
+    /// Notes still waiting in the pre-file `UserDefaults` storage, which
+    /// the first load will migrate. Read before anything loads.
+    static var hasLegacyNotes: Bool {
+        guard ProcessInfo.processInfo.environment["JOT_NOTES_FILE"] == nil else { return false }
+        return UserDefaults(suiteName: legacyDomain)?.object(forKey: legacyKey) != nil
+    }
+
     /// `allowsLegacyMigration` exists so tests can point at a temporary file
     /// without silently importing (and then rewriting) the user's real notes.
     private let allowsLegacyMigration: Bool
@@ -129,7 +136,8 @@ struct NoteStore {
     }
 
     /// Writes atomically, so an interrupted save cannot truncate the file.
-    func save(_ notes: [Note]) {
+    @discardableResult
+    func save(_ notes: [Note]) -> Bool {
         let notes = notes.isEmpty ? [Note()] : notes
         do {
             try FileManager.default.createDirectory(
@@ -138,8 +146,10 @@ struct NoteStore {
             )
             let data = try JSONEncoder().encode(notes)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             NSLog("Jot: failed to save notes to \(fileURL.path): \(error)")
+            return false
         }
     }
 

@@ -937,14 +937,24 @@ enum MathExpression {
         return value
     }
 
+    /// ISO 4217 codes, lowercased. From the OS, not the rate table, so
+    /// "5 USD" counts with live rates off, while "5 red" never does.
+    private static let currencyCodes = Set(Locale.commonISOCurrencyCodes.map { $0.lowercased() })
+
+    /// What a bare-quantity line may contain besides its unit's letters. The
+    /// tokenizer silently drops anything else ("⭐ 5" tokenizes as "5"), so
+    /// a line with other content would otherwise count without showing it.
+    private static let quantityCharacters = CharacterSet(charactersIn: "0123456789.,$€£¥₹ \t").union(.letters)
+
     static func bareQuantityUncached(_ line: String) -> Value? {
+        guard line.unicodeScalars.allSatisfy(quantityCharacters.contains) else { return nil }
         let tokens = tokenize(line)
         switch tokens.count {
         case 1:
             if case .number(let amount) = tokens[0] { return Value(amount: amount, unit: nil) }
         case 2:
             if case .number(let amount) = tokens[0], case .identifier(let unit) = tokens[1],
-               Units.isKnownUnit(unit) || (unit.count == 3 && unit.allSatisfy({ $0.isLetter })) {
+               Units.isKnownUnit(unit) || currencyCodes.contains(unit.lowercased()) {
                 return Value(amount: amount, unit: unit)
             }
         default:
