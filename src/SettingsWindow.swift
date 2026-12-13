@@ -5,19 +5,15 @@ import Carbon.HIToolbox
 // The Settings window, built the way a standard macOS settings window is
 // (HIG, Settings › macOS): a noncustomizable toolbar of panes, the window
 // titled after the visible pane, the last pane restored on the next open,
-// minimize and zoom dimmed, and a fixed width with the height following the
-// pane.
+// minimize and zoom dimmed, and one fixed size for every pane.
 //
-// The sizing is the part with history. Each pane is SwiftUI in its own
-// `NSHostingController` with `sizingOptions = [.preferredContentSize]`, which
-// makes SwiftUI report the pane's ideal size, and for a grouped `Form` that
-// is exactly the height of its rows. But the hosting controller reports it as
-// a layout constraint on its view at priority 501, one above the window's
-// "stay put" priority, so left alone AppKit snaps the window to each new
-// height with no animation. `SettingsTabViewController` therefore pins its
-// own view's size at 999, which outranks that constraint, reads the ideal
-// height itself, and animates the pin. The window follows the pin through
-// Auto Layout with its top edge fixed.
+// The window used to follow each pane's height, easing taller or shorter on
+// every switch. It read as the window jumping around, so it no longer does:
+// every pane gets the same size, and a pane with more than fits scrolls inside
+// its Form, with the usual scroll bars. Each pane is SwiftUI in its own
+// `NSHostingController`; `SettingsTabViewController` pins its view's size at
+// priority 999, above anything a pane reports, so nothing a pane does can
+// resize the window.
 
 // MARK: - Remembered pane
 
@@ -38,32 +34,24 @@ extension SettingsCategory {
 // MARK: - Geometry
 
 enum SettingsWindowLayout {
-    /// Every pane's width. Fixed, so switching panes only ever changes the
-    /// height and the toolbar never shifts sideways.
+    /// Every pane's width.
     static let paneWidth: CGFloat = 540
 
-    /// Above this, a pane scrolls inside its Form rather than the window
-    /// growing further. Only Shortcuts (about 1280pt) reaches it; Notes &
-    /// Timers, the next tallest at about 660pt, fits whole.
-    static let maxPaneHeight: CGFloat = 680
+    /// Every pane's height. Tall enough for General, Appearance, Typography and
+    /// Privacy & Sync to show whole; Notes & Timers and Shortcuts scroll.
+    static let paneHeight: CGFloat = 600
 
-    /// A floor so a very short pane still reads as a window, not a strip.
+    /// A floor for very small screens, so the window still reads as a window.
     static let minPaneHeight: CGFloat = 160
 
-    /// Matches the pace of AppKit's own window resizes.
-    static let resizeDuration: TimeInterval = 0.2
-
-    /// Room left above and below the window when a pane is taller than the
-    /// screen can show.
+    /// Room left above and below the window when the screen is shorter than
+    /// the window would be.
     static let screenMargin: CGFloat = 40
 
-    /// The content height for a pane whose SwiftUI ideal height is
-    /// `idealHeight`. Rounded up to a whole point, since a fractional height
-    /// would put the bottom edge on a half pixel and could clip the last row
-    /// by a hair. `screenLimit` is the most the current screen can show.
-    static func contentHeight(forIdealHeight idealHeight: CGFloat, screenLimit: CGFloat? = nil) -> CGFloat {
-        var height = idealHeight.rounded(.up)
-        height = min(height, maxPaneHeight)
+    /// The content height: the fixed pane height, unless the current screen
+    /// (`screenLimit`) can't show that much.
+    static func contentHeight(screenLimit: CGFloat? = nil) -> CGFloat {
+        var height = paneHeight
         if let screenLimit { height = min(height, screenLimit.rounded(.down)) }
         return max(height, minPaneHeight)
     }
@@ -131,19 +119,10 @@ final class SettingsWindow: NSWindow {
 
 // MARK: - Pane hosting
 
-/// One pane's hosting controller. Exists only to say when SwiftUI's ideal
-/// size may have changed, which happens without a pane switch: choosing an
-/// edge display mode adds the Edge and Width rows to General, a theme note
-/// adds a line to Appearance.
-///
-/// SwiftUI updates the size constraint it keeps on this controller's view
-/// when the ideal size changes, which runs `updateViewConstraints()`.
-/// Reading `preferredContentSize` from inside that pass dirties layout and
-/// AppKit throws, so the read is deferred to the next turn of the run loop.
+/// One pane's hosting controller. The pane fills the window's fixed size;
+/// its Form scrolls when it has more than fits.
 final class SettingsPaneHostingController: NSHostingController<AnyView> {
     let category: SettingsCategory
-    var idealSizeMayHaveChanged: (() -> Void)?
-    private var notifyScheduled = false
 
     /// SwiftUI gives a Form's first control default focus once the pane is
     /// actually on screen, which is later than the tab switch; clear it here.
@@ -157,8 +136,10 @@ final class SettingsPaneHostingController: NSHostingController<AnyView> {
         super.init(rootView: AnyView(
             SettingsPaneView(category: category, settings: settings, notesManager: notesManager)
                 .frame(width: SettingsWindowLayout.paneWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
         ))
-        sizingOptions = [.preferredContentSize]
+        // No size reporting: the window's size is fixed, not the pane's.
+        sizingOptions = []
         title = category.title
     }
 
@@ -167,16 +148,6 @@ final class SettingsPaneHostingController: NSHostingController<AnyView> {
         fatalError("init(coder:) is not supported")
     }
 
-    override func updateViewConstraints() {
-        super.updateViewConstraints()
-        guard !notifyScheduled else { return }
-        notifyScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.notifyScheduled = false
-            self.idealSizeMayHaveChanged?()
-        }
-    }
 }
 
 // MARK: - Tabs
@@ -201,9 +172,7 @@ final class SettingsTabViewController: NSTabViewController {
         super.init(nibName: nil, bundle: nil)
 
         tabStyle = .toolbar
-        // No crossfade: the incoming pane is drawn at once, top-aligned, and
-        // the window then eases to its height. A crossfade on top of the
-        // resize shows two panes at once mid-move.
+        // No transition: the incoming pane is simply drawn in place.
         transitionOptions = [.allowUserInteraction]
         canPropagateSelectedChildViewControllerTitle = true
 
@@ -211,10 +180,6 @@ final class SettingsTabViewController: NSTabViewController {
             let pane = SettingsPaneHostingController(
                 category: category, settings: settings, notesManager: notesManager
             )
-            pane.idealSizeMayHaveChanged = { [weak self, weak pane] in
-                guard let self, let pane, pane === self.selectedPane else { return }
-                self.fitToSelectedPane(animated: true)
-            }
             let item = NSTabViewItem(viewController: pane)
             item.identifier = category.rawValue
             item.label = category.title
@@ -232,8 +197,8 @@ final class SettingsTabViewController: NSTabViewController {
         super.viewDidLoad()
         let width = view.widthAnchor.constraint(equalToConstant: SettingsWindowLayout.paneWidth)
         let height = view.heightAnchor.constraint(equalToConstant: SettingsWindowLayout.minPaneHeight)
-        // Above the hosting controllers' 501, below required, so nothing a
-        // pane reports can move the window except through `fitToSelectedPane`.
+        // Below required, above anything a pane could ask for, so only
+        // `fitToSelectedPane` sets the window's size.
         width.priority = NSLayoutConstraint.Priority(999)
         height.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([width, height])
@@ -274,41 +239,28 @@ final class SettingsTabViewController: NSTabViewController {
         // control (General's Mode radio) took focus on some switches and not
         // others, so a focus ring faded in on a control nobody had touched.
         clearInitialFocus(in: view.window)
-        fitToSelectedPane(animated: view.window?.isVisible == true)
+        fitToSelectedPane()
         paneDidChange?(category)
     }
 
-    /// The content height the selected pane wants, capped by the screen.
-    func targetContentHeight() -> CGFloat? {
-        guard let pane = selectedPane else { return nil }
-        let ideal = pane.preferredContentSize.height
-        guard ideal > 0 else { return nil }
+    /// The fixed content height, capped by the screen the window is on.
+    func targetContentHeight() -> CGFloat {
         var screenLimit: CGFloat?
         if let window = view.window, let screen = window.screen ?? NSScreen.main {
             let chrome = window.frame.height - window.contentLayoutRect.height
             screenLimit = screen.visibleFrame.height - chrome - 2 * SettingsWindowLayout.screenMargin
         }
-        return SettingsWindowLayout.contentHeight(forIdealHeight: ideal, screenLimit: screenLimit)
+        return SettingsWindowLayout.contentHeight(screenLimit: screenLimit)
     }
 
-    /// Sizes the window to the selected pane. Animated only while the window
-    /// is on screen and Reduce Motion is off; a retarget mid-animation
-    /// continues from wherever the window currently is.
-    func fitToSelectedPane(animated: Bool) {
-        guard isViewLoaded, let heightPin, let target = targetContentHeight() else { return }
+    /// Sets the window to its fixed size. Never animated: the size is the same
+    /// for every pane, so on a pane switch this changes nothing.
+    func fitToSelectedPane() {
+        guard isViewLoaded, let heightPin else { return }
+        let target = targetContentHeight()
         guard abs(heightPin.constant - target) >= 0.5 else { return }
-
-        if animated, !ReduceMotion.isEnabled {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = SettingsWindowLayout.resizeDuration
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                context.allowsImplicitAnimation = true
-                heightPin.animator().constant = target
-            }
-        } else {
-            heightPin.constant = target
-            view.window?.layoutIfNeeded()
-        }
+        heightPin.constant = target
+        view.window?.layoutIfNeeded()
     }
 }
 
@@ -351,11 +303,9 @@ final class SettingsWindowController: NSWindowController {
 
         super.init(window: window)
 
-        // The ideal height is only accurate once the pane is in a window, so
-        // measure after attaching and before the window is ever shown: the
-        // first frame on screen is already the right size.
+        // Sized once the screen is known, before the window is ever shown.
         window.layoutIfNeeded()
-        tabs.fitToSelectedPane(animated: false)
+        tabs.fitToSelectedPane()
         tabs.finishSetup()
         window.center()
     }

@@ -21,15 +21,12 @@ func runSettingsWindowLogicTests() {
         equal(SettingsCategory.lastViewed(in: defaults), .general, "an unknown stored pane falls back to General")
     }
 
-    suite("Settings: pane height follows the content, within limits") {
+    suite("Settings: every pane gets the same fixed height") {
         typealias L = SettingsWindowLayout
-        equal(L.contentHeight(forIdealHeight: 374), 374, "a pane that fits is shown whole")
-        equal(L.contentHeight(forIdealHeight: 658.6), 659, "a fractional ideal height rounds up, never clipping the last row")
-        equal(L.contentHeight(forIdealHeight: 1278), L.maxPaneHeight, "a very tall pane is capped and scrolls")
-        equal(L.contentHeight(forIdealHeight: 20), L.minPaneHeight, "a tiny pane still gets the floor")
-        equal(L.contentHeight(forIdealHeight: 600, screenLimit: 500.4), 500, "a short screen caps it further")
-        equal(L.contentHeight(forIdealHeight: 300, screenLimit: 500), 300, "the screen limit leaves a pane that fits alone")
-        check(L.maxPaneHeight >= 660, "Notes & Timers, about 660pt tall, fits without scrolling")
+        equal(L.contentHeight(), L.paneHeight, "the fixed height, whatever the pane")
+        equal(L.contentHeight(screenLimit: 500.4), 500, "a short screen caps it")
+        equal(L.contentHeight(screenLimit: 2000), L.paneHeight, "a tall screen doesn't grow it")
+        equal(L.contentHeight(screenLimit: 20), L.minPaneHeight, "a tiny screen still gets the floor")
     }
 
     suite("Settings: ⌘W and Escape close the window") {
