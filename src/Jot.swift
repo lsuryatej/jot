@@ -109,6 +109,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
         integrations.install()
         self.integrations = integrations
+
+        // A beat after launch, so it lands over the note rather than racing
+        // the panel's own first appearance.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [settings] in
+            WhatsNewWindowController.showIfNeeded(defaults: settings.defaults)
+        }
         for url in pendingURLs { integrations.handle(url) }
         pendingURLs = []
 

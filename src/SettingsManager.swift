@@ -738,7 +738,7 @@ final class SettingsManager: ObservableObject {
         ]
     }
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     /// Mirrors System Settings > Accessibility > Display > Increase Contrast,
     /// kept live by `accessibilityDisplayOptionsDidChangeNotification`. Not

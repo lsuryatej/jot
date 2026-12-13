@@ -70,6 +70,7 @@ runLongNoteTests()
 runRestyleRangeTests()
 runNetworkDisclosureTests()
 runBackupRestoreTests()
+runWhatsNewTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {

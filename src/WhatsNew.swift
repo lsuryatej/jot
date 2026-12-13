@@ -1,0 +1,104 @@
+import Foundation
+
+/// The "What's new in Jot" window's rules: what it says, and whether this
+/// launch should show it. Kept free of AppKit so the rules run under the
+/// headless test harness; `WhatsNewWindow.swift` only draws it.
+///
+/// It shows once per feature release (1.7, 1.8, ...), never for a patch
+/// (1.7.1), and never on a fresh install: someone who just installed Jot has
+/// nothing to compare against, and every feature is new to them anyway.
+enum WhatsNew {
+    struct Item: Equatable {
+        /// SF Symbol name.
+        let symbol: String
+        let title: String
+        let detail: String
+    }
+
+    /// The defaults key holding the last feature version the window was
+    /// decided for, shown or not.
+    static let lastSeenKey = "whatsNewLastSeenVersion"
+
+    /// Set by `main.swift` before anything touches disk: whether a notes file
+    /// was already there, which is how a first launch after an update tells
+    /// itself apart from a first launch after an install. Versions before 1.7
+    /// never wrote `lastSeenKey`, so the key alone can't tell.
+    nonisolated(unsafe) static var notesExistedAtLaunch = false
+
+    /// Release notes by feature version. A feature release with no entry here
+    /// shows nothing.
+    static let releases: [String: [Item]] = [
+        "1.7": [
+            Item(symbol: "trash",
+                 title: "Recently Deleted",
+                 detail: "Deleted notes are kept for 30 days. Bring one back from Recently Deleted in the menu bar icon's right-click menu."),
+            Item(symbol: "doc.on.clipboard",
+                 title: "Collect Clipboard  \u{21E7}\u{2318}K",
+                 detail: "Everything you copy in other apps lands in the current note, one per line. Passwords are skipped. Esc stops."),
+            Item(symbol: "sum",
+                 title: "Totals and functions",
+                 detail: "Write total, avg or count under a column of numbers. sqrt, round, min, max and log work too."),
+            Item(symbol: "square.and.arrow.up",
+                 title: "Export as Markdown",
+                 detail: "One note or all of them, with their images, as a folder Obsidian opens as a vault."),
+            Item(symbol: "clock.arrow.circlepath",
+                 title: "Restore from Backup",
+                 detail: "Go back to an earlier copy of all your notes. Jot saves the current ones first, so a restore can be undone."),
+            Item(symbol: "link",
+                 title: "jot:// links",
+                 detail: "Raycast, Alfred and Shortcuts can create notes, append to them and search them."),
+            Item(symbol: "curlybraces",
+                 title: "Command extensions",
+                 detail: "Write your own ::commands in JavaScript. Off until you turn it on in Settings, Privacy & Sync."),
+            Item(symbol: "bolt",
+                 title: "Faster long notes",
+                 detail: "Typing in a note thousands of lines long costs about a third of what it did."),
+        ],
+    ]
+
+    /// "1.7.0" -> "1.7". Nil for anything that isn't at least major.minor.
+    static func featureVersion(of version: String) -> String? {
+        let parts = version.split(separator: ".").map(String.init)
+        guard parts.count >= 2, parts.prefix(2).allSatisfy({ Int($0) != nil }) else { return nil }
+        return parts.prefix(2).joined(separator: ".")
+    }
+
+    /// Numeric, component by component: "1.10" is after "1.9".
+    static func isNewer(_ version: String, than other: String) -> Bool {
+        let a = version.split(separator: ".").map { Int($0) ?? 0 }
+        let b = other.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+
+    /// The items to show on this launch, or nil.
+    static func itemsToShow(appVersion: String, lastSeen: String?, notesExistedAtLaunch: Bool) -> [Item]? {
+        guard let current = featureVersion(of: appVersion),
+              let items = releases[current], !items.isEmpty else { return nil }
+        if let lastSeen {
+            return isNewer(current, than: lastSeen) ? items : nil
+        }
+        return notesExistedAtLaunch ? items : nil
+    }
+
+    /// Decides for this launch and records the decision, so the window
+    /// appears at most once per feature version whatever happens next.
+    static func consume(defaults: UserDefaults, appVersion: String) -> [Item]? {
+        let items = itemsToShow(
+            appVersion: appVersion,
+            lastSeen: defaults.string(forKey: lastSeenKey),
+            notesExistedAtLaunch: notesExistedAtLaunch
+        )
+        if let current = featureVersion(of: appVersion) {
+            let lastSeen = defaults.string(forKey: lastSeenKey)
+            if lastSeen == nil || isNewer(current, than: lastSeen!) {
+                defaults.set(current, forKey: lastSeenKey)
+            }
+        }
+        return items
+    }
+}

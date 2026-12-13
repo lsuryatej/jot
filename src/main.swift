@@ -15,6 +15,7 @@ MainActor.assumeIsolated {
     // disk, or the new bundle's NoteStore would read an empty directory
     // instead of finding the data waiting under the old name.
     NoteStore.migrateStorageDirectoryIfNeeded()
+    WhatsNew.notesExistedAtLaunch = FileManager.default.fileExists(atPath: NoteStore.defaultFileURL().path)
 
     let application = NSApplication.shared
     let delegate = AppDelegate()

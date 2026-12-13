@@ -6,15 +6,16 @@ A plain-text scratchpad for macOS. No Electron, no dependencies, no telemetry.
 ![swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-orange?logo=swift&logoColor=white)
 ![dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
 ![license](https://img.shields.io/github/license/lsuryatej/jot)
-![download size](https://img.shields.io/badge/download-~1MB-blue)
+![download size](https://img.shields.io/badge/download-~1.2MB-blue)
 
 Option+A summons a note from anywhere. It floats, docks to the menu bar, sits
 in a screen-edge sidebar, or lives in the Dock. Plain text, with checklists,
-lists, headings, themes, inline math, unit and currency conversion, timers,
-reminders, images, and OCR, built on nothing but Swift, AppKit, and SwiftUI.
-No Xcode project, no package manager, no runtime dependency. The whole app is
-one `swiftc` invocation compiling straight to a single binary (about a 1 MB
-download) with zero non-system libraries linked in.
+lists, headings, themes, inline math with totals, unit and currency
+conversion, timers, reminders, images, OCR, a clipboard collector, Markdown
+export, and a 30-day Recently Deleted, built on nothing but Swift, AppKit,
+and SwiftUI. No Xcode project, no package manager, no runtime dependency. The
+whole app is one `swiftc` invocation compiling straight to a single binary
+(about a 1.2 MB download) with zero non-system libraries linked in.
 
 https://github.com/user-attachments/assets/ee0bb026-4726-4322-8937-3f7a50abe910
 
@@ -30,6 +31,7 @@ https://github.com/user-attachments/assets/ee0bb026-4726-4322-8937-3f7a50abe910
 - [Timers & reminders](#timers--reminders)
 - [Images](#images)
 - [Notes & navigation](#notes--navigation)
+- [Automation](#automation)
 - [Display modes](#display-modes)
 - [Appearance](#appearance)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -205,6 +207,25 @@ keystroke. Results are drawn in the right margin and never touch the text.
   conversion uses the last cached rate or a built-in snapshot. A sum that
   mixes currencies without live rates shows "rates off" in the margin
   instead of a number; click it to jump to the setting.
+- **Totals:** a line that is only `total`, `sum`, `subtotal`, `average`,
+  `avg`, `mean` or `count` (optionally ending in `:` or `=`) sums up the
+  numbers above it, back to the previous blank line or total. Plain numbers
+  count (`12`, `$40`, `3 km`), prose lines in between are skipped, and
+  `total`, `avg` and `count` stacked under each other all describe the same
+  group. A total typed after a blank line covers the group just above the
+  gap. If you define a variable called `total`, your variable wins.
+- **Functions:** `sqrt`, `abs`, `round` (with an optional number of
+  decimals, `round(2.345, 2)`), `floor`, `ceil`, `ln`, `log`, `min`, `max`,
+  and the constant `pi`.
+
+```
+12.50
+8.25
+3
+
+total                  → 23.75
+avg                    → 7.9167
+```
 
 ![Live currency conversion, result drawn in the right margin](docs/screenshots/currency-conversion.png)
 
@@ -273,6 +294,29 @@ the selection.
 the match in bold. Up and Down move through the results, Return jumps to the
 selected line, and Esc closes it.
 
+**Delete and Recently Deleted.** **Shift+Cmd+Delete**, or Delete Note in a
+note's right-click menu, removes the note, and **Cmd+Z** brings it straight
+back. Deleted notes also wait in **Recently Deleted** for 30 days (7, 30, 90
+days or forever, in Settings → Privacy & Sync), where one click puts a note
+back in its old place. Find it in the menu bar icon's right-click menu, or
+under File in Dock mode.
+
+**Restore from Backup.** The same menus list Jot's dated backups with their
+note counts. Restoring one saves your current notes first, as a "before a
+restore" entry in the same list, so a restore can always be undone.
+
+**Collect Clipboard.** **Shift+Cmd+K** turns the current note into an
+inbox: everything you copy in other apps is added to it on its own line,
+with a running count in the footer. Copying the same thing twice in a row
+adds it once. Anything a password manager copies is skipped, whether it
+marks the copy as private (1Password, Bitwarden) or not (Apple's Passwords
+app, Keychain Access), and so are Jot's own copies. **Esc** or Shift+Cmd+K
+again stops it.
+
+**Export as Markdown.** Export Note or Export All Notes writes `.md` files
+plus an `Attachments` folder for the images, which Obsidian opens as a vault
+as is. Export never overwrites a file; a name already taken gets a number.
+
 **Share.** The share button in the header sends the note's text to any macOS
 share target: Mail, Messages, AirDrop, Notes, and so on.
 
@@ -284,8 +328,48 @@ menu also has **Sync to Apple Notes** for an immediate push.
 
 **Where notes live.** `~/Library/Application Support/Jot/notes.json`, written
 atomically and debounced, with ten rotating dated backups kept in `Backups/`
-alongside it. Images live in `Attachments/`. Settings are in `UserDefaults`
+alongside it. Images live in `Attachments/`, Recently Deleted in
+`trash.json`, and command extensions in `Extensions/`. Settings are in `UserDefaults`
 under `com.suryatejlalam.Jot`.
+
+## Automation
+
+**`jot://` links.** Raycast, Alfred, Shortcuts, or a plain `open` in
+Terminal can drive Jot:
+
+| Link | Does |
+|---|---|
+| `jot://new?text=…` | Start a new note, optionally with text |
+| `jot://append?text=…` | Add a line to the current note |
+| `jot://search?q=…` | Open search across all notes |
+| `jot://open?index=2` | Show the second note |
+| `jot://show` / `jot://toggle` | Show Jot / show or hide it |
+
+Add `x-success=` with a URL to be called back when the command finishes.
+There is deliberately no link that deletes or overwrites anything.
+
+**Command extensions.** Off by default. Turn them on in Settings → Privacy &
+Sync, click **Open Extensions Folder**, and add a folder per extension with an
+`extension.json` and an `index.js`:
+
+```json
+{"name": "shout", "version": "1.0.0", "dataScope": "line"}
+```
+
+```js
+var ext = new Extension({name: "shout", version: "1.0.0"});
+new Command({name: "shout", parameters: [new Parameter({type: "string", name: "text"})],
+  type: "replaceLine", extension: ext,
+  execute: function (p) {
+    return new ReturnObject({status: "success", payload: this.getParsedParams(p)[0].toUpperCase() + "!"});
+  }});
+```
+
+Then type `::shout(hello)` on a line and press **Cmd+Return**: the line
+becomes `HELLO!`. Commands can replace the line, insert below it, or replace
+the whole note. Each run gets a fresh JavaScriptCore sandbox with no
+network or file access, sees only the line or note its manifest asks for,
+and is stopped after one second.
 
 ## Display modes
 
@@ -394,6 +478,8 @@ Settings → Shortcuts lists these too.
 | **Cmd+=** (or **Cmd++**) / **Cmd+-** / **Cmd+0** | Bigger / smaller / actual text size: the current note's own size, or every card's in Screen Edge |
 | **Shift+Cmd+H** | Highlight the selection, or start one at the caret, again to remove |
 | **Shift+Cmd+V** | Read the clipboard image as text (OCR) instead of pasting it |
+| **Shift+Cmd+K** | Start or stop collecting the clipboard into the current note (Esc also stops) |
+| **Cmd+Return** | Run the `::command` extension on the current line |
 | **Cmd+C** (nothing selected, in a `code` note) | Copy the whole code block |
 | **Cmd+F** | Find in the current note |
 | **Cmd+G** / **Shift+Cmd+G** | Find next / previous |
@@ -414,8 +500,9 @@ Cmd+X/C/V/A/Z/Shift+Cmd+Z you'd expect anywhere on macOS.
 
 The menu bar only shows in Dock mode. Everywhere else, right-click in a note
 for Bold, Italic, Bigger, Smaller, Move Note Up/Down and Delete Note, and
-right-click the menu bar icon for New Note, Delete Note, Check for Updates,
-Settings and Quit.
+right-click the menu bar icon for New Note, Delete Note, Collect Clipboard,
+Export, Recently Deleted, Restore from Backup, Check for Updates, Settings
+and Quit.
 
 ## Accessibility
 
@@ -460,7 +547,10 @@ in Settings → Privacy & Sync:
   is a worse outcome than one anonymous GET a day to GitHub's public releases
   API. Turn it off in Settings if you'd rather not.
 
-Nothing else. No analytics, no crash reporting, no identifiers.
+Nothing else. No analytics, no crash reporting, no identifiers. Settings →
+Privacy & Sync lists everything in Jot that can reach the network, and a
+test fails if the code gains a network call that list doesn't mention.
+Command extensions run with no network or file access at all.
 
 Permissions macOS may ask for, each only when you use the feature:
 
@@ -484,6 +574,9 @@ otherwise it offers **Check for Updates…** to look right now.
 - **Installed with `install.sh`:** Jot won't replace itself; it offers to
   open the GitHub releases page so you can download the new version. Running
   the install command again also updates in place.
+
+The first launch after a feature update (1.7, 1.8, not 1.7.1) shows a short
+"New in Jot" window listing what changed. A fresh install skips it.
 
 ## Building from source
 
@@ -543,7 +636,7 @@ File-by-file layout, what's tested where, and build-output details live in
 Most "quick note" apps on macOS are either a $5-59 indie tool (Antinote,
 Numi, Soulver) or a full Electron shell burning 150MB+ before you've typed a
 word. Jot does the scratchpad basics, math that works, images you can drop
-in, quick recall, in a download of about 1 MB.
+in, quick recall, in a download of about 1.2 MB.
 
 ### How it compares
 
@@ -554,7 +647,7 @@ Jot versus what they charge for.
 | | **Jot** | [Antinote](https://antinote.io/) | [Numi](https://numi.app/) | [Soulver 4](https://soulver.app/) |
 |---|---|---|---|---|
 | Price | Free, open source | $5 one-time | Free; $29.99 unlocks unlimited notes + iCloud | $59 one-time (+ optional data subscription) |
-| Size | ~1 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
+| Size | ~1.2 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
 | Inline math with variables | Yes | Yes | Yes | Yes |
 | Unit conversion | Yes, offline | Yes | Yes | Yes |
 | Currency conversion | Yes, opt-in live rates | Yes, live rates, incl. crypto | Yes, live rates, incl. crypto | Yes, live by default |
@@ -565,15 +658,15 @@ Jot versus what they charge for.
 | Search across all notes | Yes | Yes | N/A | Yes |
 | Long links collapse to their domain | Yes | Yes | N/A | N/A |
 | Sync across devices | No | Optional iCloud; iOS app in development | iCloud, paid | iCloud; iPhone and iPad apps |
-| Scripting / themes | Themes (notes); no scripting | JS extensions, URL schemes, CLI, Shortcuts; themes | JS plugins, CLI, Alfred | CLI, URL schemes, Automator |
-| Apple Notes | One-way sync, opt-in | One-click export (also Obsidian, Bear) | No | No |
+| Scripting / themes | Opt-in JS command extensions (sandboxed, no network), `jot://` URL scheme; themes (notes) | JS extensions, URL schemes, CLI, Shortcuts; themes | JS plugins, CLI, Alfred | CLI, URL schemes, Automator |
+| Apple Notes / export | One-way Apple Notes sync, opt-in; Markdown export (Obsidian-ready) | One-click export (also Obsidian, Bear) | No | No |
 | Network requests | One daily update check (can be turned off); live rates opt-in | Rates, update checks, iCloud; each has its own switch | Live rates; iCloud if paid | Live data on by default |
 | Platforms | macOS | macOS | macOS, Windows, Linux | macOS, iPhone, iPad |
 | Source | Open, MIT | Closed | App closed; CLI and plugins on GitHub | Closed |
 
 Jot doesn't beat any of these on every axis. Against Antinote specifically:
-no sync across devices, no scripting, no AutoPaste, no export to Obsidian or
-Bear. Antinote is also a mature, several-year-old product; Jot is new. What
+no sync across devices, no export to Bear, and a smaller extension system
+(no network access, no command autocomplete, no catalog). Antinote is also a mature, several-year-old product; Jot is new. What
 Jot gives you instead is free and open source, images that stay images
 inline, five display modes including a screen-edge sidebar, sync into Apple
 Notes rather than a one-off export, and a zero-telemetry stance:
