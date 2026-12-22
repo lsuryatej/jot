@@ -54,23 +54,28 @@ say "Latest version: $VERSION"
 
 WORK_DIR="$(mktemp -d)"
 STAGE_DIR=""
+LOCK_DIR=""
 DEST=""
 
 # Runs on every exit. If the old app was moved aside and no new one took its
 # place, put the old one back before deleting anything.
 cleanup() {
     rm -rf "$WORK_DIR"
-    [ -n "$STAGE_DIR" ] || return 0
-    if { [ -e "$STAGE_DIR/old/$APP_NAME" ] || [ -L "$STAGE_DIR/old/$APP_NAME" ]; } \
-        && [ ! -e "$DEST/$APP_NAME" ]; then
-        if mv "$STAGE_DIR/old/$APP_NAME" "$DEST/$APP_NAME"; then
-            say "Your previous install has been put back."
-        else
-            say "warning: your previous install is at $STAGE_DIR/old/$APP_NAME; move it back to $DEST." >&2
-            return 0
+    if [ -n "$STAGE_DIR" ]; then
+        local keep=""
+        if { [ -e "$STAGE_DIR/old/$APP_NAME" ] || [ -L "$STAGE_DIR/old/$APP_NAME" ]; } \
+            && [ ! -e "$DEST/$APP_NAME" ]; then
+            if mv "$STAGE_DIR/old/$APP_NAME" "$DEST/$APP_NAME"; then
+                say "Your previous install has been put back."
+            else
+                say "warning: your previous install is at $STAGE_DIR/old/$APP_NAME; move it back to $DEST." >&2
+                keep=1
+            fi
         fi
+        [ -n "$keep" ] || rm -rf "$STAGE_DIR" || true
     fi
-    rm -rf "$STAGE_DIR" || true
+    # Last, so nothing else touches $DEST until this run has finished with it.
+    [ -z "$LOCK_DIR" ] || rm -rf "$LOCK_DIR" || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -103,6 +108,26 @@ else
     die "/Applications and ~/Applications are both unwritable. Not installing."
 fi
 
+# One install into $DEST at a time. Two at once could each move the app
+# aside, and the second final `mv` would then land inside the first's new
+# Jot.app rather than replace it, with both reporting success. mkdir is
+# atomic, so exactly one run gets the lock. A lock left by a run that was
+# killed outright (no EXIT trap) names a process that no longer exists, and
+# is taken over. `ps`, not `kill -0`: the holder may be another admin user.
+acquire_lock() {
+    mkdir "$DEST/.jot-install.lock" 2>/dev/null || return 1
+    LOCK_DIR="$DEST/.jot-install.lock"
+    printf '%s\n' "$$" > "$LOCK_DIR/pid"
+}
+if ! acquire_lock; then
+    HOLDER="$(cat "$DEST/.jot-install.lock/pid" 2>/dev/null || true)"
+    if [ -n "$HOLDER" ] && ps -p "$HOLDER" >/dev/null 2>&1; then
+        die "another Jot install into $DEST is running (process $HOLDER). Let it finish, then run this again."
+    fi
+    rm -rf "$DEST/.jot-install.lock"
+    acquire_lock || die "another Jot install into $DEST just started. Let it finish, then run this again."
+fi
+
 # Staged inside $DEST so it is on the same volume: the slow, fallible copy
 # happens here, and the swap below is only renames.
 STAGE_DIR="$(mktemp -d "$DEST/.jot-install.XXXXXX")" || die "could not write to $DEST"
@@ -125,6 +150,11 @@ if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
       || die "could not move the previous install out of the way. Nothing was changed."
 else
     say "Installing to $DEST/$APP_NAME"
+fi
+# Never `mv` onto something that is there: with a directory in the way, mv
+# moves into it instead of replacing it.
+if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
+    die "something else put a Jot.app in $DEST while this ran. Nothing was replaced."
 fi
 mv "$STAGED" "$DEST/$APP_NAME" || die "could not move the new version into place."
 
