@@ -8,9 +8,11 @@ set -euo pipefail
 #
 # What this does and does not do:
 #   - Downloads a prebuilt, ad-hoc-signed Jot.app from a GitHub release.
-#   - Verifies its checksum against the one published alongside it.
+#   - Verifies its checksum against the one published alongside it, and stops
+#     if that checksum cannot be fetched.
 #   - Installs to /Applications, falling back to ~/Applications if that is
-#     not writable.
+#     not writable. The new copy is staged and its signature checked before
+#     the existing install is touched, so a failure leaves the old one working.
 #   - Clears the quarantine attribute so Gatekeeper does not block first
 #     launch. A plain `curl` download is never quarantined in the first
 #     place — only browser-mediated downloads are — but this covers the case
@@ -33,36 +35,64 @@ say "Finding the latest release..."
 RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")" \
   || die "could not reach GitHub. Check your connection and try again."
 
-VERSION="$(printf '%s' "$RELEASE_JSON" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/')"
+# `|| true` on these lookups: grep exits 1 when nothing matches, and under
+# `set -e` with pipefail that would end the script right at the assignment,
+# silently, before the fallback or the error message below could run.
+VERSION="$(printf '%s' "$RELEASE_JSON" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/' || true)"
+[ -n "$VERSION" ] || die "could not read the latest version from GitHub's response"
 # The versioned archive, which is the one with a .sha256 beside it. A release
 # also carries the same zip as Jot.zip (for a stable download link) and the
 # API does not promise asset order, so "the first .zip" could be that one and
-# the checksum would be skipped. Older releases have only the versioned zip.
-ZIP_URLS="$(printf '%s' "$RELEASE_JSON" | grep -o '"browser_download_url": *"[^"]*\.zip"' | sed -E 's/.*"(https:[^"]+)".*/\1/')"
-ZIP_URL="$(printf '%s\n' "$ZIP_URLS" | grep -F "/Jot-${VERSION}.zip" | head -1)"
-[ -n "$ZIP_URL" ] || ZIP_URL="$(printf '%s\n' "$ZIP_URLS" | grep -v '/Jot\.zip$' | head -1)"
+# there would be no checksum to verify against. Older releases have only the
+# versioned zip.
+ZIP_URLS="$(printf '%s' "$RELEASE_JSON" | grep -o '"browser_download_url": *"[^"]*\.zip"' | sed -E 's/.*"(https:[^"]+)".*/\1/' || true)"
+ZIP_URL="$(printf '%s\n' "$ZIP_URLS" | grep -F "/Jot-${VERSION}.zip" | head -1 || true)"
+[ -n "$ZIP_URL" ] || ZIP_URL="$(printf '%s\n' "$ZIP_URLS" | grep -v '/Jot\.zip$' | head -1 || true)"
 [ -n "$ZIP_URL" ] || die "no .zip asset found on the latest release"
 
 say "Latest version: $VERSION"
 
 WORK_DIR="$(mktemp -d)"
-trap 'rm -rf "$WORK_DIR"' EXIT
+STAGE_DIR=""
+DEST=""
+
+# Runs on every exit. If the old app was moved aside and no new one took its
+# place, put the old one back before deleting anything.
+cleanup() {
+    rm -rf "$WORK_DIR"
+    [ -n "$STAGE_DIR" ] || return 0
+    if { [ -e "$STAGE_DIR/old/$APP_NAME" ] || [ -L "$STAGE_DIR/old/$APP_NAME" ]; } \
+        && [ ! -e "$DEST/$APP_NAME" ]; then
+        if mv "$STAGE_DIR/old/$APP_NAME" "$DEST/$APP_NAME"; then
+            say "Your previous install has been put back."
+        else
+            say "warning: your previous install is at $STAGE_DIR/old/$APP_NAME; move it back to $DEST." >&2
+            return 0
+        fi
+    fi
+    rm -rf "$STAGE_DIR" || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 ZIP_PATH="$WORK_DIR/Jot.zip"
 say "Downloading $ZIP_URL"
 curl -fsSL "$ZIP_URL" -o "$ZIP_PATH" || die "download failed"
 
+# No checksum, no install. Every release publishes one, so failing to get it
+# means a network problem or a broken release, and neither is worth guessing at.
 SUM_URL="$ZIP_URL.sha256"
-if EXPECTED="$(curl -fsSL "$SUM_URL" 2>/dev/null | awk '{print $1}')" && [ -n "$EXPECTED" ]; then
-    ACTUAL="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
-    [ "$EXPECTED" = "$ACTUAL" ] || die "checksum mismatch — the download may be corrupted or tampered with. Not installing."
-    say "Checksum verified."
-else
-    say "warning: no checksum file found for this release; skipping verification."
-fi
+SUM_FILE="$(curl -fsSL "$SUM_URL")" \
+  || die "could not download the checksum for this release, so the app can't be verified. Not installing. Try again in a moment."
+EXPECTED="$(printf '%s\n' "$SUM_FILE" | awk 'NR == 1 {print $1}')"
+[[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || die "the published checksum file is not valid. Not installing."
+ACTUAL="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
+[ "$EXPECTED" = "$ACTUAL" ] || die "checksum mismatch — the download may be corrupted or tampered with. Not installing."
+say "Checksum verified."
 
 say "Unzipping..."
-unzip -q "$ZIP_PATH" -d "$WORK_DIR"
+unzip -q "$ZIP_PATH" -d "$WORK_DIR" || die "could not unzip the download"
 [ -d "$WORK_DIR/$APP_NAME" ] || die "$APP_NAME not found in the archive"
 
 if [ -w /Applications ]; then
@@ -70,21 +100,33 @@ if [ -w /Applications ]; then
 elif [ -w "$HOME/Applications" ] || mkdir -p "$HOME/Applications" 2>/dev/null; then
     DEST="$HOME/Applications"
 else
-    die "/Applications and ~/Applications are both unwritable. Move the app manually from $WORK_DIR/$APP_NAME."
+    die "/Applications and ~/Applications are both unwritable. Not installing."
 fi
 
-if [ -d "$DEST/$APP_NAME" ]; then
-    say "Removing the previous install at $DEST/$APP_NAME"
-    rm -rf "$DEST/$APP_NAME"
-fi
-
-say "Installing to $DEST/$APP_NAME"
-ditto "$WORK_DIR/$APP_NAME" "$DEST/$APP_NAME"
+# Staged inside $DEST so it is on the same volume: the slow, fallible copy
+# happens here, and the swap below is only renames.
+STAGE_DIR="$(mktemp -d "$DEST/.jot-install.XXXXXX")" || die "could not write to $DEST"
+mkdir "$STAGE_DIR/new" "$STAGE_DIR/old"
+STAGED="$STAGE_DIR/new/$APP_NAME"
+ditto "$WORK_DIR/$APP_NAME" "$STAGED" || die "could not copy the app to $DEST. Nothing was changed."
 
 # Belt and suspenders: strip quarantine even though a curl download should
-# never carry it, so this is safe to re-run against a copy that came from
-# somewhere else.
-xattr -cr "$DEST/$APP_NAME" 2>/dev/null || true
+# never carry it. Only that attribute; anything else on the bundle stays.
+xattr -dr com.apple.quarantine "$STAGED" 2>/dev/null || true
+
+# Jot is ad-hoc signed, so this proves the bundle is intact, not who built it.
+codesign --verify --deep --strict "$STAGED" \
+  || die "the app's code signature is not valid. Nothing was changed."
+say "Code signature is intact."
+
+if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
+    say "Replacing the previous install at $DEST/$APP_NAME"
+    mv "$DEST/$APP_NAME" "$STAGE_DIR/old/$APP_NAME" \
+      || die "could not move the previous install out of the way. Nothing was changed."
+else
+    say "Installing to $DEST/$APP_NAME"
+fi
+mv "$STAGED" "$DEST/$APP_NAME" || die "could not move the new version into place."
 
 say ""
 say "Jot $VERSION installed to $DEST/$APP_NAME"
