@@ -53,31 +53,7 @@ ZIP_URL="$(printf '%s\n' "$ZIP_URLS" | grep -F "/Jot-${VERSION}.zip" | head -1 |
 say "Latest version: $VERSION"
 
 WORK_DIR="$(mktemp -d)"
-STAGE_DIR=""
-LOCK_DIR=""
-DEST=""
-
-# Runs on every exit. If the old app was moved aside and no new one took its
-# place, put the old one back before deleting anything.
-cleanup() {
-    rm -rf "$WORK_DIR"
-    if [ -n "$STAGE_DIR" ]; then
-        local keep=""
-        if { [ -e "$STAGE_DIR/old/$APP_NAME" ] || [ -L "$STAGE_DIR/old/$APP_NAME" ]; } \
-            && [ ! -e "$DEST/$APP_NAME" ]; then
-            if mv "$STAGE_DIR/old/$APP_NAME" "$DEST/$APP_NAME"; then
-                say "Your previous install has been put back."
-            else
-                say "warning: your previous install is at $STAGE_DIR/old/$APP_NAME; move it back to $DEST." >&2
-                keep=1
-            fi
-        fi
-        [ -n "$keep" ] || rm -rf "$STAGE_DIR" || true
-    fi
-    # Last, so nothing else touches $DEST until this run has finished with it.
-    [ -z "$LOCK_DIR" ] || rm -rf "$LOCK_DIR" || true
-}
-trap cleanup EXIT
+trap 'rm -rf "$WORK_DIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
@@ -108,55 +84,90 @@ else
     die "/Applications and ~/Applications are both unwritable. Not installing."
 fi
 
-# One install into $DEST at a time. Two at once could each move the app
-# aside, and the second final `mv` would then land inside the first's new
-# Jot.app rather than replace it, with both reporting success. mkdir is
-# atomic, so exactly one run gets the lock. A lock left by a run that was
-# killed outright (no EXIT trap) names a process that no longer exists, and
-# is taken over. `ps`, not `kill -0`: the holder may be another admin user.
-acquire_lock() {
-    mkdir "$DEST/.jot-install.lock" 2>/dev/null || return 1
-    LOCK_DIR="$DEST/.jot-install.lock"
-    printf '%s\n' "$$" > "$LOCK_DIR/pid"
-}
-if ! acquire_lock; then
-    HOLDER="$(cat "$DEST/.jot-install.lock/pid" 2>/dev/null || true)"
-    if [ -n "$HOLDER" ] && ps -p "$HOLDER" >/dev/null 2>&1; then
-        die "another Jot install into $DEST is running (process $HOLDER). Let it finish, then run this again."
+# Everything that touches $DEST. Runs in a process of its own, under the
+# install lock below, so it carries its own cleanup.
+install_into_dest() {
+    STAGE_DIR=""
+    trap restore_or_clean EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+
+    # Staged inside $DEST so it is on the same volume: the slow, fallible
+    # copy happens here, and the swap below is only renames.
+    STAGE_DIR="$(mktemp -d "$DEST/.jot-install.XXXXXX")" || die "could not write to $DEST"
+    mkdir "$STAGE_DIR/new" "$STAGE_DIR/old"
+    local staged="$STAGE_DIR/new/$APP_NAME"
+    ditto "$WORK_DIR/$APP_NAME" "$staged" || die "could not copy the app to $DEST. Nothing was changed."
+
+    # Belt and suspenders: strip quarantine even though a curl download
+    # should never carry it. Only that attribute; anything else stays.
+    xattr -dr com.apple.quarantine "$staged" 2>/dev/null || true
+
+    # Jot is ad-hoc signed, so this proves the bundle is intact, not who
+    # built it.
+    codesign --verify --deep --strict "$staged" \
+      || die "the app's code signature is not valid. Nothing was changed."
+    say "Code signature is intact."
+
+    if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
+        say "Replacing the previous install at $DEST/$APP_NAME"
+        mv "$DEST/$APP_NAME" "$STAGE_DIR/old/$APP_NAME" \
+          || die "could not move the previous install out of the way. Nothing was changed."
+    else
+        say "Installing to $DEST/$APP_NAME"
     fi
-    rm -rf "$DEST/.jot-install.lock"
-    acquire_lock || die "another Jot install into $DEST just started. Let it finish, then run this again."
-fi
+    # Never `mv` onto something that is there: with a directory in the way,
+    # mv moves into it instead of replacing it.
+    if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
+        die "something else put a Jot.app in $DEST while this ran. Nothing was replaced."
+    fi
+    mv "$staged" "$DEST/$APP_NAME" || die "could not move the new version into place."
+}
 
-# Staged inside $DEST so it is on the same volume: the slow, fallible copy
-# happens here, and the swap below is only renames.
-STAGE_DIR="$(mktemp -d "$DEST/.jot-install.XXXXXX")" || die "could not write to $DEST"
-mkdir "$STAGE_DIR/new" "$STAGE_DIR/old"
-STAGED="$STAGE_DIR/new/$APP_NAME"
-ditto "$WORK_DIR/$APP_NAME" "$STAGED" || die "could not copy the app to $DEST. Nothing was changed."
+# On every exit of install_into_dest: if the old app was moved aside and no
+# new one took its place, put the old one back before deleting anything.
+restore_or_clean() {
+    [ -n "$STAGE_DIR" ] || return 0
+    if { [ -e "$STAGE_DIR/old/$APP_NAME" ] || [ -L "$STAGE_DIR/old/$APP_NAME" ]; } \
+        && [ ! -e "$DEST/$APP_NAME" ]; then
+        if mv "$STAGE_DIR/old/$APP_NAME" "$DEST/$APP_NAME"; then
+            say "Your previous install has been put back."
+        else
+            say "warning: your previous install is at $STAGE_DIR/old/$APP_NAME; move it back to $DEST." >&2
+            return 0
+        fi
+    fi
+    rm -rf "$STAGE_DIR" || true
+}
 
-# Belt and suspenders: strip quarantine even though a curl download should
-# never carry it. Only that attribute; anything else on the bundle stays.
-xattr -dr com.apple.quarantine "$STAGED" 2>/dev/null || true
-
-# Jot is ad-hoc signed, so this proves the bundle is intact, not who built it.
-codesign --verify --deep --strict "$STAGED" \
-  || die "the app's code signature is not valid. Nothing was changed."
-say "Code signature is intact."
-
-if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
-    say "Replacing the previous install at $DEST/$APP_NAME"
-    mv "$DEST/$APP_NAME" "$STAGE_DIR/old/$APP_NAME" \
-      || die "could not move the previous install out of the way. Nothing was changed."
+# One install into $DEST at a time. Two at once could each move the app
+# aside, and the later final `mv` would land inside the other's new Jot.app
+# rather than replace it, with both reporting success.
+#
+# lockf(1) holds a kernel lock (flock) on $DEST itself while the install
+# runs. The kernel grants it to exactly one process and drops it the moment
+# that process exits, however it exits, so there is no lock file to clean
+# up, no PID to read, and no stale lock to judge. -n: lock the existing
+# folder rather than create a file; -t 0: a second run fails at once instead
+# of waiting. stdin is closed for it because, under `curl | bash`, stdin is
+# the rest of this script.
+export DEST WORK_DIR APP_NAME
+if command -v lockf >/dev/null 2>&1; then
+    status=0
+    lockf -n -k -s -t 0 "$DEST" /bin/bash -c \
+        "set -euo pipefail; $(declare -f say die install_into_dest restore_or_clean); install_into_dest" \
+        </dev/null || status=$?
+    case "$status" in
+        0) ;;
+        75) die "another Jot install into $DEST is running. Let it finish, then run this again." ;;
+        6[4-9]|7[0-8]) die "the install did not finish (lockf exit $status). Nothing should have changed; run this again." ;;
+        *) exit "$status" ;;
+    esac
 else
-    say "Installing to $DEST/$APP_NAME"
+    # lockf ships with macOS; without it, install unlocked rather than not
+    # at all.
+    ( install_into_dest ) </dev/null || exit $?
 fi
-# Never `mv` onto something that is there: with a directory in the way, mv
-# moves into it instead of replacing it.
-if [ -e "$DEST/$APP_NAME" ] || [ -L "$DEST/$APP_NAME" ]; then
-    die "something else put a Jot.app in $DEST while this ran. Nothing was replaced."
-fi
-mv "$STAGED" "$DEST/$APP_NAME" || die "could not move the new version into place."
 
 say ""
 say "Jot $VERSION installed to $DEST/$APP_NAME"
