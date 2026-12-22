@@ -29,6 +29,10 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 command -v curl >/dev/null || die "curl is required"
 command -v unzip >/dev/null || die "unzip is required"
+# Keeps two installs from landing one inside the other (see the lock below).
+# It has shipped with macOS for many years; without it there is no safe way
+# to install, so stop here, before downloading anything.
+command -v lockf >/dev/null || die "lockf is required to install safely and was not found. Install with Homebrew instead: brew install lsuryatej/jot/jot"
 [ "$(uname)" = "Darwin" ] || die "Jot is a macOS app"
 
 say "Finding the latest release..."
@@ -152,22 +156,16 @@ restore_or_clean() {
 # of waiting. stdin is closed for it because, under `curl | bash`, stdin is
 # the rest of this script.
 export DEST WORK_DIR APP_NAME
-if command -v lockf >/dev/null 2>&1; then
-    status=0
-    lockf -n -k -s -t 0 "$DEST" /bin/bash -c \
-        "set -euo pipefail; $(declare -f say die install_into_dest restore_or_clean); install_into_dest" \
-        </dev/null || status=$?
-    case "$status" in
-        0) ;;
-        75) die "another Jot install into $DEST is running. Let it finish, then run this again." ;;
-        6[4-9]|7[0-8]) die "the install did not finish (lockf exit $status). Nothing should have changed; run this again." ;;
-        *) exit "$status" ;;
-    esac
-else
-    # lockf ships with macOS; without it, install unlocked rather than not
-    # at all.
-    ( install_into_dest ) </dev/null || exit $?
-fi
+status=0
+lockf -n -k -s -t 0 "$DEST" /bin/bash -c \
+    "set -euo pipefail; $(declare -f say die install_into_dest restore_or_clean); install_into_dest" \
+    </dev/null || status=$?
+case "$status" in
+    0) ;;
+    75) die "another Jot install into $DEST is running. Let it finish, then run this again." ;;
+    6[4-9]|7[0-8]) die "the install did not finish (lockf exit $status). Nothing should have changed; run this again." ;;
+    *) exit "$status" ;;
+esac
 
 say ""
 say "Jot $VERSION installed to $DEST/$APP_NAME"
