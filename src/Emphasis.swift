@@ -92,123 +92,378 @@ struct Emphasis: Equatable {
     /// What Cmd+B (`.strong`) or Cmd+I (`.emphasis`) does to `text` given the
     /// current `selection`, or nil when it should do nothing.
     ///
-    /// - A selection, or a caret, inside a rendered span of the same kind
-    ///   unwraps that span. "Inside" includes the markers, so selecting just
-    ///   the bold word and selecting `**word**` whole both unwrap.
-    /// - A selection is otherwise wrapped, after trimming whitespace off both
-    ///   ends: the parser needs a non-space character just inside each
-    ///   marker, so `** two **` would never render as bold.
-    /// - A caret strictly inside a word wraps that word, the way Typora and
+    /// A selection works the way it does in a word processor (issue #25):
+    /// - If every character of it is already that style, the style comes off
+    ///   those characters and only those. A span reaching past the selection
+    ///   is split, so the rest of it keeps the style.
+    /// - Otherwise the whole selection takes the style, merging with any span
+    ///   of that kind it overlaps.
+    /// - Bold and italic are independent: italic inside bold nests the
+    ///   markers (`**a *b* c**`), and both at once is `***word***`.
+    /// - A selection over several lines formats each line on its own, since
+    ///   a marker pair cannot cross a line. List and checkbox markers and
+    ///   heading hashes stay outside the new markers.
+    /// - Whitespace at the ends of each line's part is left outside: the
+    ///   parser needs a non-space character just inside each marker.
+    /// - Inline code is never styled; a selection reaching over code skips it.
+    ///
+    /// With no selection:
+    /// - A caret inside a rendered span of the same kind unwraps that span.
+    /// - A caret strictly inside a word styles that word, the way Typora and
     ///   VS Code's Markdown All in One behave. Anywhere else an empty pair is
     ///   inserted with the caret between, and pressing again on that empty
     ///   pair takes it back out.
     ///
-    /// Like `toggleHighlight`, a wrap is only committed when the parser would
-    /// read the result back as exactly that span, with every other span on
-    /// the page unchanged; otherwise nothing changes. That refuses selections
-    /// crossing a line, reaching into inline code or partly into another
-    /// span, and italic inside bold (`***word***` has no reading here). The check
-    /// ignores math, so a word on a math line can still be wrapped on
-    /// request, but unwrapping only ever acts on spans that actually render,
-    /// which keeps the `*` operators in `2*3*4` out of reach.
+    /// Every change is checked by parsing the result: it is only committed
+    /// when the note reads back as exactly the same text with exactly the
+    /// intended styles, and nothing else on those lines different. Anything
+    /// the markers cannot express is refused rather than half applied.
+    ///
+    /// On a math line the asterisks are multiplication and render as such.
+    /// Words there can still be styled on request, but a change that would
+    /// have to rewrite a `*` the renderer reads as an operator is refused, so
+    /// the operators in `2*3*4` are never touched.
     static func toggle(_ kind: Kind, in text: NSString, selection: NSRange) -> ToggleEdit? {
         guard kind != .code else { return nil }
         let marker = kind == .strong ? "**" : "*"
         let markerLength = (marker as NSString).length
         guard selection.location >= 0, NSMaxRange(selection) <= text.length else { return nil }
 
-        var target = selection
-        if target.length > 0 {
-            target = trimmingWhitespace(target, in: text)
-            guard target.length > 0 else { return nil }
+        if selection.length > 0 {
+            return restyle(kind, in: text, selection: selection, caret: nil)
         }
 
-        // Unwrap.
-        let rendered = matches(in: text).filter { $0.kind == kind }
-        let enclosing = rendered.first { span in
-            if target.length == 0 {
-                return target.location > span.range.location && target.location < NSMaxRange(span.range)
-            }
-            return target.location >= span.range.location && NSMaxRange(target) <= NSMaxRange(span.range)
+        let caret = selection.location
+        // Unwrap the span the caret sits in.
+        let enclosing = matches(in: text).first { span in
+            span.kind == kind && caret > span.range.location && caret < NSMaxRange(span.range)
         }
         if let span = enclosing {
             let content = text.substring(with: span.contentRange)
-            let contentLength = span.contentRange.length
-            let newSelection: NSRange
-            if target.length == 0 {
-                let shifted = target.location - (span.contentRange.location - span.range.location)
-                newSelection = NSRange(
-                    location: min(max(span.range.location, shifted), span.range.location + contentLength),
-                    length: 0
-                )
-            } else {
-                newSelection = NSRange(location: span.range.location, length: contentLength)
-            }
-            return ToggleEdit(range: span.range, replacement: content, selection: newSelection)
+            let shifted = caret - (span.contentRange.location - span.range.location)
+            let place = min(max(span.range.location, shifted), span.range.location + span.contentRange.length)
+            return ToggleEdit(range: span.range, replacement: content, selection: NSRange(location: place, length: 0))
         }
 
-        if target.length == 0 {
-            let caret = target.location
-            // An empty pair the caret is sitting in, most likely the one the
-            // last press inserted: remove it.
-            if starRun(endingAt: caret, in: text) == markerLength,
-               starRun(in: text, from: caret) == markerLength {
-                return ToggleEdit(
-                    range: NSRange(location: caret - markerLength, length: markerLength * 2),
-                    replacement: "",
-                    selection: NSRange(location: caret - markerLength, length: 0)
-                )
-            }
-            if let word = word(around: caret, in: text) {
-                return wrapped(word, with: marker, kind: kind, in: text,
-                               selection: NSRange(location: caret + markerLength, length: 0))
-            }
+        // An empty pair the caret is sitting in, most likely the one the last
+        // press inserted: remove it.
+        if starRun(endingAt: caret, in: text) == markerLength,
+           starRun(in: text, from: caret) == markerLength {
             return ToggleEdit(
-                range: target,
-                replacement: marker + marker,
-                selection: NSRange(location: caret + markerLength, length: 0)
+                range: NSRange(location: caret - markerLength, length: markerLength * 2),
+                replacement: "",
+                selection: NSRange(location: caret - markerLength, length: 0)
             )
         }
-
-        return wrapped(target, with: marker, kind: kind, in: text,
-                       selection: NSRange(location: target.location + markerLength, length: target.length))
+        if let word = word(around: caret, in: text) {
+            return restyle(kind, in: text, selection: word, caret: caret)
+        }
+        return ToggleEdit(
+            range: selection,
+            replacement: marker + marker,
+            selection: NSRange(location: caret + markerLength, length: 0)
+        )
     }
 
-    /// Wraps `range`, but only if the parser would read the result back as
-    /// exactly what was there before plus one new span of `kind` over
-    /// `range`'s text.
-    ///
-    /// Reading back the new span alone is not enough (issue #25). Selecting
-    /// `the **quick` in `the **quick brown** fox` and pressing Cmd+B wrote
-    /// `**the **quick** brown** fox`, which does parse as bold over exactly
-    /// the selection, with the old markers inside it as literal asterisks.
-    /// Comparing every span catches that, and any other way a new pair can
-    /// re-pair markers around it: half over an italic, or around a whole
-    /// one, which would need nesting the parser does not read.
-    private static func wrapped(_ range: NSRange, with marker: String, kind: Kind, in text: NSString, selection: NSRange) -> ToggleEdit? {
-        let markerLength = (marker as NSString).length
-        let replacement = marker + text.substring(with: range) + marker
-        let result = text.replacingCharacters(in: range, with: replacement) as NSString
+    /// One line seen as its visible characters, each with the styles it
+    /// renders with. Marker characters are not visible; inline code (its
+    /// backticks included) is visible but can carry no style.
+    private struct StyledLine {
+        let text: NSString
+        let spans: [Emphasis]
+        var isMarker: [Bool]
+        var isCode: [Bool]
+        var strong: [Bool]
+        var emphasis: [Bool]
 
-        struct Span: Equatable {
-            let kind: Kind
-            let range: NSRange
+        init(_ text: NSString) {
+            self.text = text
+            spans = Emphasis.matches(in: text, respectingMath: false)
+            let count = text.length
+            isMarker = Array(repeating: false, count: count)
+            isCode = Array(repeating: false, count: count)
+            strong = Array(repeating: false, count: count)
+            emphasis = Array(repeating: false, count: count)
+            for span in spans {
+                switch span.kind {
+                case .code:
+                    for index in span.range.location..<NSMaxRange(span.range) { isCode[index] = true }
+                case .strong, .emphasis:
+                    for marker in span.markerRanges {
+                        for index in marker.location..<NSMaxRange(marker) { isMarker[index] = true }
+                    }
+                    for index in span.contentRange.location..<NSMaxRange(span.contentRange) {
+                        if span.kind == .strong { strong[index] = true } else { emphasis[index] = true }
+                    }
+                }
+            }
         }
-        // Spans after the edit move by the two markers; a span anywhere
-        // inside or across `range` keeps its old place here, which can never
-        // match the result, so a wrap touching one is refused.
-        var expected = matches(in: text, respectingMath: false).map { span -> Span in
-            let moved = span.range.location >= NSMaxRange(range)
-            return Span(kind: span.kind, range: moved
-                ? NSRange(location: span.range.location + markerLength * 2, length: span.range.length)
-                : span.range)
-        }
-        expected.append(Span(kind: kind, range: NSRange(location: range.location, length: range.length + markerLength * 2)))
-        let actual = matches(in: result, respectingMath: false).map { Span(kind: $0.kind, range: $0.range) }
 
-        let order: (Span, Span) -> Bool = { $0.range.location < $1.range.location }
-        guard actual.sorted(by: order) == expected.sorted(by: order) else { return nil }
-        return ToggleEdit(range: range, replacement: replacement, selection: selection)
+        var starSpans: [Emphasis] { spans.filter { $0.kind != .code } }
+
+        func has(_ kind: Kind, at index: Int) -> Bool {
+            kind == .strong ? strong[index] : emphasis[index]
+        }
+
+        /// What the line looks like on screen, for comparing two versions of
+        /// it: each visible character, and for the ones that are not
+        /// whitespace or a literal asterisk, the styles they carry. Styling a
+        /// space changes nothing anyone can see, and a marker can sit next to
+        /// neither, so the markers often have to leave one out.
+        func appearance(strong: [Bool]? = nil, emphasis: [Bool]? = nil) -> [String] {
+            let strong = strong ?? self.strong
+            let emphasis = emphasis ?? self.emphasis
+            var result: [String] = []
+            for index in 0..<text.length where !isMarker[index] {
+                let character = text.character(at: index)
+                let unit = String(utf16CodeUnits: [character], count: 1)
+                if Emphasis.isWhitespace(character) || character == Emphasis.star {
+                    result.append(unit)
+                } else {
+                    result.append(unit + (isCode[index] ? "c" : "") + (strong[index] ? "b" : "") + (emphasis[index] ? "i" : ""))
+                }
+            }
+            return result
+        }
+    }
+
+    /// The selection path of `toggle`, also used for the word under a caret
+    /// (`caret` set, so the caret's place is what gets carried over).
+    private static func restyle(_ kind: Kind, in text: NSString, selection: NSRange, caret: Int?) -> ToggleEdit? {
+        struct Work {
+            let lineStart: Int
+            let line: StyledLine
+            /// Line-local, trimmed, after any list marker or heading hashes.
+            let target: NSRange
+            let isMath: Bool
+        }
+
+        let rendered = matches(in: text).filter { $0.kind != .code }
+        var work: [Work] = []
+        var lineStart = text.lineRange(for: NSRange(location: selection.location, length: 0)).location
+        while true {
+            var start = 0, end = 0, contentsEnd = 0
+            text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: lineStart, length: 0))
+            let lineText = text.substring(with: NSRange(location: start, length: contentsEnd - start)) as NSString
+            let bodyStart = start + bodyOffset(of: lineText as String)
+            let low = max(selection.location, bodyStart)
+            let high = min(NSMaxRange(selection), contentsEnd)
+            if high > low {
+                let local = trimmingWhitespace(NSRange(location: low - start, length: high - low), in: lineText)
+                if local.length > 0 {
+                    let line = StyledLine(lineText)
+                    // A line the renderer treats as math shows none of its
+                    // asterisks as markers.
+                    let shown = rendered
+                        .filter { $0.range.location >= start && NSMaxRange($0.range) <= contentsEnd }
+                        .map { $0.offset(by: -start) }
+                    work.append(Work(lineStart: start, line: line, target: local, isMath: shown != line.starSpans))
+                }
+            }
+            if end >= NSMaxRange(selection) || end >= text.length || end == start { break }
+            lineStart = end
+        }
+
+        // On or off, decided once over the whole selection the way a word
+        // processor does: off only when every character already has it.
+        var meaningful = 0
+        var allHave = true
+        for item in work {
+            for index in item.target.location..<NSMaxRange(item.target) {
+                let line = item.line
+                guard !line.isMarker[index], !line.isCode[index], !isWhitespace(line.text.character(at: index)) else { continue }
+                meaningful += 1
+                if !line.has(kind, at: index) { allHave = false }
+            }
+        }
+        guard meaningful > 0 else { return nil }
+        let turnOn = !allHave
+
+        struct Rewrite {
+            let range: NSRange      // whole-string, old text
+            let replacement: String
+            let newOffset: [Int: Int]   // line-local visible index -> offset in replacement
+            let item: Work
+        }
+        var rewrites: [Rewrite] = []
+        for item in work {
+            let line = item.line
+            let hasMeaningful = (item.target.location..<NSMaxRange(item.target)).contains { index in
+                !line.isMarker[index] && !line.isCode[index] && !isWhitespace(line.text.character(at: index))
+            }
+            guard hasMeaningful else { continue }
+
+            // Rewrite every span the selection touches, whole, and every span
+            // those touch: a span split or merged has to be written out again.
+            var region = item.target
+            var grew = true
+            while grew {
+                grew = false
+                for span in line.starSpans where NSIntersectionRange(span.range, region).length > 0 {
+                    let union = NSUnionRange(span.range, region)
+                    if union != region { region = union; grew = true }
+                }
+            }
+            if item.isMath, line.starSpans.contains(where: { NSIntersectionRange($0.range, region).length > 0 }) {
+                return nil
+            }
+
+            var strong = line.strong
+            var emphasis = line.emphasis
+            for index in item.target.location..<NSMaxRange(item.target) where !line.isMarker[index] && !line.isCode[index] {
+                if kind == .strong { strong[index] = turnOn } else { emphasis[index] = turnOn }
+            }
+
+            guard let written = write(region, of: line, strong: strong, emphasis: emphasis) else { return nil }
+            let newLine = line.text.replacingCharacters(in: region, with: written.text) as NSString
+            guard StyledLine(newLine).appearance() == line.appearance(strong: strong, emphasis: emphasis) else { return nil }
+
+            rewrites.append(Rewrite(
+                range: NSRange(location: item.lineStart + region.location, length: region.length),
+                replacement: written.text,
+                newOffset: written.offsets,
+                item: item
+            ))
+        }
+        guard let first = rewrites.first, let last = rewrites.last else { return nil }
+
+        // One edit from the first rewritten span to the last, so the change is
+        // a single undo step however many lines it covers.
+        var replacement = ""
+        var delta = 0
+        var newStarts: [Int] = []
+        for (index, rewrite) in rewrites.enumerated() {
+            if index > 0 {
+                let previousEnd = NSMaxRange(rewrites[index - 1].range)
+                replacement += text.substring(with: NSRange(location: previousEnd, length: rewrite.range.location - previousEnd))
+            }
+            newStarts.append(rewrite.range.location + delta)
+            replacement += rewrite.replacement
+            delta += (rewrite.replacement as NSString).length - rewrite.range.length
+        }
+
+        /// Where a visible character of a rewritten line ends up.
+        func newPosition(_ rewriteIndex: Int, _ localIndex: Int) -> Int? {
+            let rewrite = rewrites[rewriteIndex]
+            let regionStart = rewrite.range.location - rewrite.item.lineStart
+            return rewrite.newOffset[localIndex - regionStart].map { newStarts[rewriteIndex] + $0 }
+        }
+        /// The characters the new selection should run between: visible and
+        /// not whitespace, so it neither starts nor ends on a marker.
+        func visible(_ item: Work) -> [Int] {
+            (item.target.location..<NSMaxRange(item.target)).filter {
+                !item.line.isMarker[$0] && !isWhitespace(item.line.text.character(at: $0))
+            }
+        }
+
+        let newSelection: NSRange
+        if let caret {
+            guard let place = newPosition(0, caret - first.item.lineStart) else { return nil }
+            newSelection = NSRange(location: place, length: 0)
+        } else {
+            guard let firstVisible = visible(first.item).first,
+                  let lastVisible = visible(last.item).last,
+                  let start = newPosition(0, firstVisible),
+                  let end = newPosition(rewrites.count - 1, lastVisible)
+            else { return nil }
+            newSelection = NSRange(location: start, length: end + 1 - start)
+        }
+
+        return ToggleEdit(
+            range: NSRange(location: first.range.location, length: NSMaxRange(last.range) - first.range.location),
+            replacement: replacement,
+            selection: newSelection
+        )
+    }
+
+    /// Writes `region` of `line` out again with markers for `strong` and
+    /// `emphasis`, returning the new text and, for each visible character
+    /// (by its index relative to `region`), where it lands in that text.
+    private static func write(_ region: NSRange, of line: StyledLine, strong: [Bool], emphasis: [Bool]) -> (text: String, offsets: [Int: Int])? {
+        let characters = (region.location..<NSMaxRange(region)).filter { !line.isMarker[$0] }
+
+        struct Run { var kind: Kind; var low: Int; var high: Int }   // positions in `characters`
+        // A marker needs a non-space just inside it, and a literal asterisk
+        // there would run into the marker and change how many it has.
+        func isEdge(_ position: Int) -> Bool {
+            let character = line.text.character(at: characters[position])
+            return isWhitespace(character) || character == star
+        }
+        func trimmed(_ run: Run) -> Run? {
+            var run = run
+            while run.low < run.high, isEdge(run.low) { run.low += 1 }
+            while run.high > run.low, isEdge(run.high - 1) { run.high -= 1 }
+            return run.low < run.high ? run : nil
+        }
+
+        var runs: [Run] = []
+        for kind in [Kind.strong, .emphasis] {
+            let flags = kind == .strong ? strong : emphasis
+            var open: Int?
+            for position in 0...characters.count {
+                let on = position < characters.count && flags[characters[position]] && !line.isCode[characters[position]]
+                if on, open == nil { open = position }
+                if !on, let low = open {
+                    if let run = trimmed(Run(kind: kind, low: low, high: position)) { runs.append(run) }
+                    open = nil
+                }
+            }
+        }
+
+        // Markers must nest. Where a bold run and an italic run cross, the
+        // shorter is cut at the other's edge so each piece sits wholly inside
+        // or wholly outside it.
+        var crossing = true
+        while crossing {
+            crossing = false
+            search: for a in runs.indices {
+                for b in runs.indices where a != b {
+                    let x = runs[a], y = runs[b]
+                    guard x.low < y.low, y.low < x.high, x.high < y.high else { continue }
+                    let cut: [Run?]
+                    if x.high - x.low < y.high - y.low {
+                        cut = [trimmed(Run(kind: x.kind, low: x.low, high: y.low)), trimmed(Run(kind: x.kind, low: y.low, high: x.high))]
+                        runs.remove(at: a)
+                    } else {
+                        cut = [trimmed(Run(kind: y.kind, low: y.low, high: x.high)), trimmed(Run(kind: y.kind, low: x.high, high: y.high))]
+                        runs.remove(at: b)
+                    }
+                    runs.append(contentsOf: cut.compactMap { $0 })
+                    crossing = true
+                    break search
+                }
+            }
+        }
+
+        func marker(_ kind: Kind) -> [unichar] { kind == .strong ? [star, star] : [star] }
+        var output: [unichar] = []
+        var offsets: [Int: Int] = [:]
+        for position in 0...characters.count {
+            // Close innermost first, then open outermost first. With bold and
+            // italic over exactly the same text, italic is the outer pair.
+            let closing = runs.filter { $0.high == position }
+                .sorted { ($0.low, $0.kind == .strong ? 1 : 0) > ($1.low, $1.kind == .strong ? 1 : 0) }
+            for run in closing { output += marker(run.kind) }
+            let opening = runs.filter { $0.low == position }
+                .sorted { ($0.high, $0.kind == .strong ? 0 : 1) > ($1.high, $1.kind == .strong ? 0 : 1) }
+            for run in opening { output += marker(run.kind) }
+            guard position < characters.count else { break }
+            offsets[characters[position] - region.location] = output.count
+            output.append(line.text.character(at: characters[position]))
+        }
+        return (String(utf16CodeUnits: output, count: output.count), offsets)
+    }
+
+    /// Where the text of a line starts, past any list or checkbox marker or
+    /// heading hashes, so a style applied to the whole line leaves those
+    /// outside its markers and the line stays a list item or a heading.
+    private static func bodyOffset(of line: String) -> Int {
+        let length = (line as NSString).length
+        if let heading = Heading.parse(line) { return heading.markerLength }
+        if let item = Checklist.item(in: line) { return length - (item.body as NSString).length }
+        if let item = Bullet.item(in: line) { return length - (item.body as NSString).length }
+        if let item = OrderedList.item(in: line) { return length - (item.body as NSString).length }
+        return 0
     }
 
     private static func trimmingWhitespace(_ range: NSRange, in text: NSString) -> NSRange {
@@ -283,100 +538,108 @@ struct Emphasis: Equatable {
         return spans
     }
 
-    /// Asterisk pairs. A run of two or more is always read as `**`, so
-    /// `**bold**` can never come out as an italic wrapping `*bold*`.
+    /// Asterisk spans, read the way CommonMark reads them, so bold and italic
+    /// can nest: `**a *b* c**`, `*a **b** c*`, and `***both***`.
     ///
-    /// Nesting is not attempted: in `**outer *inner* outer**` the inner pair
-    /// is part of the strong span's content and stays on screen as literal
-    /// asterisks. Markdown nesting is rare in pasted chat output and the
-    /// bookkeeping to fold two overlapping marker sets is not worth it.
+    /// Code spans are walls: an asterisk pair never reaches across one, so
+    /// each stretch of the line between them is read on its own.
     private static func emphasisSpans(in line: NSString, avoiding code: [NSRange]) -> [Emphasis] {
         var spans: [Emphasis] = []
-        var index = 0
-        while index < line.length {
-            guard line.character(at: index) == star, !isInside(index, code) else {
-                index += 1
-                continue
+        var start = 0
+        for wall in code + [NSRange(location: line.length, length: 0)] {
+            if wall.location > start {
+                spans.append(contentsOf: delimitedSpans(in: line, from: start, to: wall.location))
             }
-            let runLength = starRun(in: line, from: index)
-            let markerLength = runLength >= 2 ? 2 : 1
-            let contentStart = index + markerLength
-
-            // The character right after the opening marker decides whether
-            // this is a marker at all. `* a bullet item` has a space there,
-            // and so does the stray asterisk in `a * b * c`; neither is
-            // emphasis, and neither should quietly eat the rest of the line.
-            guard contentStart < line.length, isContentCharacter(line.character(at: contentStart)) else {
-                index += runLength
-                continue
-            }
-
-            guard let close = closingRun(in: line, from: contentStart, markerLength: markerLength, avoiding: code) else {
-                // No partner on this line, so the marker is just text the
-                // note happens to contain.
-                index += runLength
-                continue
-            }
-
-            let whole = NSRange(location: index, length: close + markerLength - index)
-            // A pair that reaches across a code span loses to it, same rule
-            // as an asterisk sitting inside one.
-            if !code.contains(where: { NSIntersectionRange($0, whole).length > 0 }) {
-                spans.append(Emphasis(
-                    kind: markerLength == 2 ? .strong : .emphasis,
-                    range: whole,
-                    markerRanges: [
-                        NSRange(location: index, length: markerLength),
-                        NSRange(location: close, length: markerLength),
-                    ],
-                    contentRange: NSRange(location: contentStart, length: close - contentStart)
-                ))
-            }
-            index = close + markerLength
+            start = NSMaxRange(wall)
         }
         return spans
     }
 
-    /// The first asterisk run after `contentStart` that can close a marker of
-    /// `markerLength`: long enough, outside code, and with real content in
-    /// front of it rather than a space.
-    private static func closingRun(in line: NSString, from contentStart: Int, markerLength: Int, avoiding code: [NSRange]) -> Int? {
-        var index = contentStart
-        while index < line.length {
+    /// A run of asterisks and how much of it has been used up: closing
+    /// markers are taken from its left, opening ones from its right, so a
+    /// marker is always the part nearest the text it wraps.
+    private struct Delimiter {
+        let position: Int
+        let length: Int
+        let canOpen: Bool
+        let canClose: Bool
+        var usedLeft = 0
+        var usedRight = 0
+        var remaining: Int { length - usedLeft - usedRight }
+    }
+
+    /// CommonMark's delimiter-run matching, with one simplification: a run
+    /// can open when the character after it is not a space, and close when
+    /// the character before it is not a space. That keeps `* a bullet` and
+    /// `a * b * c` literal, and `snake*case*` italic as it always was here.
+    private static func delimitedSpans(in line: NSString, from start: Int, to end: Int) -> [Emphasis] {
+        var delimiters: [Delimiter] = []
+        var index = start
+        while index < end {
             guard line.character(at: index) == star else {
                 index += 1
                 continue
             }
-            if isInside(index, code) {
-                index += 1
-                continue
-            }
-            let runLength = starRun(in: line, from: index)
-            if runLength >= markerLength, index > contentStart, isContentCharacter(line.character(at: index - 1)) {
-                return index
-            }
-            index += runLength
+            let length = min(starRun(in: line, from: index), end - index)
+            let after = index + length
+            let canOpen = after < line.length && !isWhitespace(line.character(at: after))
+            let canClose = index > 0 && !isWhitespace(line.character(at: index - 1))
+            delimiters.append(Delimiter(position: index, length: length, canOpen: canOpen, canClose: canClose))
+            index = after
         }
-        return nil
+
+        var spans: [Emphasis] = []
+        var openers: [Int] = []
+        for closer in delimiters.indices {
+            if delimiters[closer].canClose {
+                while delimiters[closer].remaining > 0 {
+                    // The nearest opener that can pair with this closer. The
+                    // "rule of 3" is what makes `***a***` and `*a**b*` read
+                    // the way every other markdown renderer reads them.
+                    var found: Int?
+                    for slot in openers.indices.reversed() {
+                        let opener = delimiters[openers[slot]]
+                        let either = opener.canClose || delimiters[closer].canOpen
+                        let sum = opener.length + delimiters[closer].length
+                        if either, sum % 3 == 0, !(opener.length % 3 == 0 && delimiters[closer].length % 3 == 0) { continue }
+                        found = slot
+                        break
+                    }
+                    guard let slot = found else { break }
+                    let opener = openers[slot]
+                    let use = delimiters[opener].remaining >= 2 && delimiters[closer].remaining >= 2 ? 2 : 1
+                    let open = NSRange(
+                        location: delimiters[opener].position + delimiters[opener].length - delimiters[opener].usedRight - use,
+                        length: use
+                    )
+                    let close = NSRange(location: delimiters[closer].position + delimiters[closer].usedLeft, length: use)
+                    delimiters[opener].usedRight += use
+                    delimiters[closer].usedLeft += use
+                    spans.append(Emphasis(
+                        kind: use == 2 ? .strong : .emphasis,
+                        range: NSRange(location: open.location, length: NSMaxRange(close) - open.location),
+                        markerRanges: [open, close],
+                        contentRange: NSRange(location: NSMaxRange(open), length: close.location - NSMaxRange(open))
+                    ))
+                    // Anything still open between the two can no longer pair
+                    // with anything: it would cross this span.
+                    openers.removeSubrange((slot + 1)...)
+                    if delimiters[opener].remaining == 0 { openers.remove(at: slot) }
+                }
+            }
+            if delimiters[closer].canOpen, delimiters[closer].remaining > 0 {
+                openers.append(closer)
+            }
+        }
+        // Outer spans first where two start together, so a caller walking
+        // them in order meets the enclosing one first.
+        return spans.sorted { ($0.range.location, -$0.range.length) < ($1.range.location, -$1.range.length) }
     }
 
     private static func starRun(in line: NSString, from start: Int) -> Int {
         var index = start
         while index < line.length, line.character(at: index) == star { index += 1 }
         return index - start
-    }
-
-    /// What is allowed to sit immediately inside a marker. Excluding the
-    /// asterisk itself is what makes `****` and `***` nothing at all rather
-    /// than a span wrapped around a leftover marker character.
-    private static func isContentCharacter(_ character: unichar) -> Bool {
-        guard character != star else { return false }
-        guard let scalar = Unicode.Scalar(character) else { return true }
-        return !CharacterSet.whitespaces.contains(scalar)
-    }
-
-    private static func isInside(_ index: Int, _ ranges: [NSRange]) -> Bool {
-        ranges.contains { NSLocationInRange(index, $0) }
     }
 
     private func offset(by delta: Int) -> Emphasis {

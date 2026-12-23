@@ -38,6 +38,37 @@ private func hasTrait(_ trait: NSFontTraitMask, _ font: NSFont?) -> Bool {
 
 func runEmphasisWiringTests() {
 
+    // MARK: - Bold and italic together (issue #25)
+
+    suite("italic inside bold renders bold italic, and every marker folds") {
+        let text = "**a *b* c**"
+        let view = makeEmphasisView(text)
+        let b = (text as NSString).range(of: "b").location
+        check(hasTrait(.boldFontMask, font(in: view, at: b)) && hasTrait(.italicFontMask, font(in: view, at: b)),
+              "the inner word carries both traits")
+        check(hasTrait(.boldFontMask, font(in: view, at: 2)) && !hasTrait(.italicFontMask, font(in: view, at: 2)),
+              "the outer words are bold only")
+        equal(view.emphasisMarkers.count, 4, "both pairs of markers are on the fold list")
+    }
+
+    suite("bold inside italic renders bold italic too") {
+        let text = "*a **b** c*"
+        let view = makeEmphasisView(text)
+        let b = (text as NSString).range(of: "b").location
+        check(hasTrait(.boldFontMask, font(in: view, at: b)) && hasTrait(.italicFontMask, font(in: view, at: b)),
+              "the inner word carries both traits")
+        check(hasTrait(.italicFontMask, font(in: view, at: 1)) && !hasTrait(.boldFontMask, font(in: view, at: 1)),
+              "the outer words are italic only")
+    }
+
+    suite("three asterisks a side renders bold italic") {
+        let view = makeEmphasisView("x ***both*** y")
+        check(hasTrait(.boldFontMask, font(in: view, at: 5)) && hasTrait(.italicFontMask, font(in: view, at: 5)),
+              "both traits on the word")
+        equal(view.emphasisMarkers.flatMap { $0.location..<NSMaxRange($0) }.sorted(), [2, 3, 4, 9, 10, 11],
+              "all six asterisks fold")
+    }
+
     // MARK: - Markers reach the fold list
 
     suite("a strong span registers both markers for folding") {
