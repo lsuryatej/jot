@@ -286,6 +286,34 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
         return corrected
     }
 
+    /// Which of `lineFragments` one incoming wash rect belongs to: the one it
+    /// overlaps most, vertically. Nil when it overlaps none.
+    ///
+    /// Issue #24. AppKit rounds each rect out to whole points before handing
+    /// it over, so with a line-height multiple above 1.0, where fragment
+    /// edges are fractional, the rect for a wrapped highlight's second line
+    /// pokes a fraction of a point into the first line's fragment. Taking the
+    /// first fragment it touched moved every line after the first up onto
+    /// the line above, washing text that was not highlighted and leaving the
+    /// highlighted text bare. The selection rects had the same trap, solved
+    /// the same way in `selectionRect`.
+    ///
+    /// - Parameters:
+    ///   - rect: the rect AppKit wants filled, in the text view's coordinates.
+    ///   - lineFragments: candidate fragments, in the text container's
+    ///     coordinates.
+    ///   - containerInset: the text view's `textContainerInset`.
+    static func owningFragment(for rect: NSRect, among lineFragments: [NSRect], containerInset: NSSize) -> Int? {
+        var best: (index: Int, overlap: CGFloat)?
+        for (index, lineFragment) in lineFragments.enumerated() {
+            let fragment = lineFragment.offsetBy(dx: containerInset.width, dy: containerInset.height)
+            let overlap = min(rect.maxY, fragment.maxY) - max(rect.minY, fragment.minY)
+            guard overlap > 0, fragment.intersects(rect) else { continue }
+            if best == nil || overlap > best!.overlap { best = (index, overlap) }
+        }
+        return best?.index
+    }
+
     /// Whether one background call is a `.backgroundColor` attribute run —
     /// this class's entire reason to exist — rather than the text selection,
     /// which AppKit fills through the very same method.
@@ -340,33 +368,30 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
         let glyphRange = self.glyphRange(forCharacterRange: charRange, actualCharacterRange: nil)
         let inset = firstTextView?.textContainerInset ?? .zero
 
+        var fragments: [(rect: NSRect, glyphs: NSRange)] = []
+        enumerateLineFragments(forGlyphRange: glyphRange) { fragmentRect, _, _, fragmentGlyphRange, _ in
+            fragments.append((fragmentRect, fragmentGlyphRange))
+        }
+
         var output: [NSRect] = []
         for rect in rects {
             var corrected = rect
-            var matched = false
-
-            enumerateLineFragments(forGlyphRange: glyphRange) { fragmentRect, _, _, fragmentGlyphRange, _ in
-                // One rect per line fragment, so the first fragment this rect
-                // overlaps is the one it belongs to.
-                guard !matched else { return }
-                // The font of the run on *this* line, not one font read once
-                // for the whole call. A wash reaching a second line — a wrapped
-                // span, or a run crossing from a heading into body text — used
-                // to be sized everywhere off the first selected character, so
-                // the later lines were painted at the first line's metrics.
-                // Inline code makes the same mistake within a single line,
-                // which is why the font was already being read per run rather
-                // than per fragment.
-                guard let font = self.font(forGlyphRange: fragmentGlyphRange, clampedTo: charRange) else { return }
-                guard let fitted = Self.backgroundRect(
-                    for: rect,
-                    lineFragment: fragmentRect,
-                    baselineOffset: self.location(forGlyphAt: fragmentGlyphRange.location).y,
-                    containerInset: inset,
-                    font: font
-                ) else { return }
-
-                matched = true
+            // One rect per line fragment, matched to the fragment it overlaps
+            // most. See `owningFragment` for why "the first it touches" is
+            // wrong. The font is the run's on *this* line, not one font read
+            // once for the whole call: a wash reaching a second line (a
+            // wrapped span, or a run crossing from a heading into body text)
+            // used to be sized everywhere off the first character, and inline
+            // code makes the same mistake within a single line.
+            if let index = Self.owningFragment(for: rect, among: fragments.map(\.rect), containerInset: inset),
+               let font = self.font(forGlyphRange: fragments[index].glyphs, clampedTo: charRange),
+               let fitted = Self.backgroundRect(
+                   for: rect,
+                   lineFragment: fragments[index].rect,
+                   baselineOffset: self.location(forGlyphAt: fragments[index].glyphs.location).y,
+                   containerInset: inset,
+                   font: font
+               ) {
                 corrected = fitted
             }
 
@@ -517,12 +542,19 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
         }
 
         color.setFill()
+        // One path, one fill. The padding makes the rects of a wrapped wash
+        // overlap where its lines meet, and filling each rect on its own
+        // painted the translucent colour twice there: a darker stripe between
+        // the lines. Filled together, the overlap is covered once.
+        let path = NSBezierPath()
         for rect in corrected {
             // A hair of padding so the wash reads as a surface behind the text
             // rather than a box clamped to its bounding rect.
             let padded = rect.insetBy(dx: -1.5, dy: -1)
-            NSBezierPath(roundedRect: padded, xRadius: 3, yRadius: 3).fill()
+            path.append(NSBezierPath(roundedRect: padded, xRadius: 3, yRadius: 3))
         }
+        path.windingRule = .nonZero
+        path.fill()
     }
 }
 

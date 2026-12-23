@@ -685,6 +685,34 @@ func runBackgroundRectTests() {
         )
         check(corrected == nil, "a fragment 200pt away is not this rect's line")
     }
+
+    suite("issue #24: a rect rounded into the line above still belongs to its own line") {
+        // The wrapped-highlight bug. At a 1.6 multiple the fragments are
+        // 28.8pt tall, so the second starts at 28.8. AppKit rounds the second
+        // line's rect out to 28...58, a fraction of a point into the first
+        // fragment, and "first fragment it touches" handed it to line one.
+        let fragments = [
+            NSRect(x: 0, y: 0, width: 300, height: 28.8),
+            NSRect(x: 0, y: 28.8, width: 300, height: 28.8),
+            NSRect(x: 0, y: 57.6, width: 300, height: 28.8),
+        ]
+        let second = NSRect(x: 0, y: 28, width: 120, height: 30)
+        let third = NSRect(x: 0, y: 57, width: 120, height: 30)
+        equal(Manager.owningFragment(for: second, among: fragments, containerInset: .zero), 1,
+              "the second line's rect belongs to the second fragment")
+        equal(Manager.owningFragment(for: third, among: fragments, containerInset: .zero), 2,
+              "and the third line's to the third")
+        check(Manager.backgroundRect(for: second, lineFragment: fragments[0], baselineOffset: 20,
+                                     containerInset: .zero, font: body) != nil,
+              "even though it does touch the first, which is how it got matched there")
+
+        let inset = NSSize(width: 18, height: 38)
+        equal(Manager.owningFragment(for: second.offsetBy(dx: 0, dy: 38), among: fragments, containerInset: inset), 1,
+              "the same holds with the editor's container inset applied")
+        equal(Manager.owningFragment(for: NSRect(x: 0, y: 400, width: 10, height: 20), among: fragments,
+                                     containerInset: .zero), nil,
+              "a rect on no fragment belongs to none")
+    }
 }
 
 // MARK: - Telling a wash apart from a selection

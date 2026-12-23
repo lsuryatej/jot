@@ -419,6 +419,40 @@ func runSelectionRectTests() {
             check(painted.height < raw.height, "shrunk out of the taller fragment")
         }
 
+        suite("issue #24: every line of a wrapped highlight is washed on its own line") {
+            // At this fixture's 1.6 spacing the fragment edges are fractional,
+            // and AppKit rounds each wash rect out to whole points before
+            // handing it over. Every line after the first used to be painted
+            // one line up, over text that was not highlighted.
+            let long = "Short intro then ==a deliberately long highlighted passage that is going to wrap across several lines of this narrow window for certain== end"
+            guard let fixture = EditorFixture(text: long) else {
+                check(false, "fixture came up")
+                return
+            }
+            defer { fixture.close() }
+
+            guard let span = Highlight.matches(in: long as NSString).first?.contentRange else {
+                check(false, "the fixture text carries a highlight")
+                return
+            }
+            let incoming = fixture.incomingRects(for: span, selected: false).map(NSIntegralRect)
+            let decision = fixture.manager.correctedBackgroundRects(
+                for: incoming, charRange: span, color: Highlight.backgroundColor
+            )
+            guard let painted = decision, incoming.count >= 3, painted.count == incoming.count else {
+                check(false, "the highlight wraps over at least three lines and is claimed as a wash (got \(incoming.count))")
+                return
+            }
+            for (index, pair) in zip(painted, incoming).enumerated() {
+                check(pair.0.midY > pair.1.minY && pair.0.midY < pair.1.maxY,
+                      "line \(index): the wash (\(pair.0.minY)...\(pair.0.maxY)) sits on its own line (\(pair.1.minY)...\(pair.1.maxY))")
+            }
+            for index in painted.indices.dropLast() {
+                check(painted[index + 1].minY > painted[index].maxY - 3,
+                      "lines \(index) and \(index + 1) are stacked, not painted over each other")
+            }
+        }
+
         suite("a wash spanning two lines is sized per line, not per call") {
             // Defect two again, on the path the override was written for. One
             // font was read at the first character and applied to every rect in
