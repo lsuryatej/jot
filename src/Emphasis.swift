@@ -104,9 +104,10 @@ struct Emphasis: Equatable {
     ///   pair takes it back out.
     ///
     /// Like `toggleHighlight`, a wrap is only committed when the parser would
-    /// read the result back as exactly that span; otherwise nothing changes.
-    /// That refuses selections crossing a line, reaching into inline code, or
-    /// italic inside bold (`***word***` has no reading here). The check
+    /// read the result back as exactly that span, with every other span on
+    /// the page unchanged; otherwise nothing changes. That refuses selections
+    /// crossing a line, reaching into inline code or partly into another
+    /// span, and italic inside bold (`***word***` has no reading here). The check
     /// ignores math, so a word on a math line can still be wrapped on
     /// request, but unwrapping only ever acts on spans that actually render,
     /// which keeps the `*` operators in `2*3*4` out of reach.
@@ -173,15 +174,40 @@ struct Emphasis: Equatable {
                        selection: NSRange(location: target.location + markerLength, length: target.length))
     }
 
-    /// Wraps `range`, but only if the parser would read the result back as a
-    /// span of `kind` over exactly `range`'s text.
+    /// Wraps `range`, but only if the parser would read the result back as
+    /// exactly what was there before plus one new span of `kind` over
+    /// `range`'s text.
+    ///
+    /// Reading back the new span alone is not enough (issue #25). Selecting
+    /// `the **quick` in `the **quick brown** fox` and pressing Cmd+B wrote
+    /// `**the **quick** brown** fox`, which does parse as bold over exactly
+    /// the selection, with the old markers inside it as literal asterisks.
+    /// Comparing every span catches that, and any other way a new pair can
+    /// re-pair markers around it: half over an italic, or around a whole
+    /// one, which would need nesting the parser does not read.
     private static func wrapped(_ range: NSRange, with marker: String, kind: Kind, in text: NSString, selection: NSRange) -> ToggleEdit? {
         let markerLength = (marker as NSString).length
         let replacement = marker + text.substring(with: range) + marker
         let result = text.replacingCharacters(in: range, with: replacement) as NSString
-        let expected = NSRange(location: range.location + markerLength, length: range.length)
-        guard matches(in: result, respectingMath: false).contains(where: { $0.kind == kind && $0.contentRange == expected })
-        else { return nil }
+
+        struct Span: Equatable {
+            let kind: Kind
+            let range: NSRange
+        }
+        // Spans after the edit move by the two markers; a span anywhere
+        // inside or across `range` keeps its old place here, which can never
+        // match the result, so a wrap touching one is refused.
+        var expected = matches(in: text, respectingMath: false).map { span -> Span in
+            let moved = span.range.location >= NSMaxRange(range)
+            return Span(kind: span.kind, range: moved
+                ? NSRange(location: span.range.location + markerLength * 2, length: span.range.length)
+                : span.range)
+        }
+        expected.append(Span(kind: kind, range: NSRange(location: range.location, length: range.length + markerLength * 2)))
+        let actual = matches(in: result, respectingMath: false).map { Span(kind: $0.kind, range: $0.range) }
+
+        let order: (Span, Span) -> Bool = { $0.range.location < $1.range.location }
+        guard actual.sorted(by: order) == expected.sorted(by: order) else { return nil }
         return ToggleEdit(range: range, replacement: replacement, selection: selection)
     }
 

@@ -172,6 +172,66 @@ func runFormattingShortcutTests() {
               "asterisks inside backticks are literal")
     }
 
+    // MARK: - Wraps that would break formatting already there (issue #25)
+
+    func range(_ text: String, _ piece: String) -> NSRange { (text as NSString).range(of: piece) }
+
+    suite("issue #25: Cmd+B from plain text into a bold span changes nothing") {
+        // Used to write `**the **quick** brown** fox`: the parser read it as
+        // bold "the **quick", so the old markers showed up as literal text.
+        let text = "the **quick brown** fox"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "the **quick"))
+        check(edit == nil, "refused rather than corrupting (got \(applying(edit, to: text) ?? "nil"))")
+    }
+
+    suite("issue #25: Cmd+B from inside a bold span out into plain text changes nothing") {
+        let text = "the **quick brown** fox"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "brown** fox"))
+        check(edit == nil, "refused (got \(applying(edit, to: text) ?? "nil"))")
+    }
+
+    suite("issue #25: Cmd+B half over an italic span changes nothing") {
+        // Used to write `**the *quick** brown* fox`, which loses the italic
+        // and leaves its asterisks on screen.
+        let text = "the *quick brown* fox"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "the *quick"))
+        check(edit == nil, "refused (got \(applying(edit, to: text) ?? "nil"))")
+    }
+
+    suite("issue #25: Cmd+B around a whole italic span changes nothing") {
+        // Bold around italic would need nesting, which the parser does not
+        // read: the italic's asterisks would turn into literal text.
+        let text = "the *quick* fox"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "the *quick* fox"))
+        check(edit == nil, "refused (got \(applying(edit, to: text) ?? "nil"))")
+    }
+
+    suite("issue #25: Cmd+I half over a bold span changes nothing") {
+        let text = "a **bold phrase** here"
+        let edit = Emphasis.toggle(.emphasis, in: text as NSString, selection: range(text, "phrase** here"))
+        check(edit == nil, "refused (got \(applying(edit, to: text) ?? "nil"))")
+    }
+
+    suite("a wrap next to an existing span still works and leaves it alone") {
+        let text = "**bold** and plain"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "plain"))
+        equal(applying(edit, to: text), "**bold** and **plain**", "the neighbour keeps its markers")
+
+        let italic = "*one* two"
+        let second = Emphasis.toggle(.emphasis, in: italic as NSString, selection: range(italic, "two"))
+        equal(applying(second, to: italic), "*one* *two*", "same for italic")
+
+        let code = "run `make` then this"
+        let third = Emphasis.toggle(.strong, in: code as NSString, selection: range(code, "this"))
+        equal(applying(third, to: code), "run `make` then **this**", "and for inline code")
+    }
+
+    suite("a lone asterisk in prose does not block a wrap") {
+        let text = "a * b c"
+        let edit = Emphasis.toggle(.emphasis, in: text as NSString, selection: range(text, "c"))
+        equal(applying(edit, to: text), "a * b *c*", "the stray asterisk was never a span")
+    }
+
     suite("a whitespace-only selection does nothing") {
         check(Emphasis.toggle(.strong, in: "a   b" as NSString, selection: NSRange(location: 1, length: 3)) == nil,
               "nothing to embolden")
