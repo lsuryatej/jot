@@ -331,6 +331,32 @@ func runFormattingShortcutTests() {
         equal(applying(edit, to: text), "**ab** ***c**d* ef gh", "italic over `cd` crossing out of the bold run")
     }
 
+    suite("PR #29 review: the caret keeps its place when an unwrap is rewritten whole") {
+        // Bold inside bold renders as one bold, so the plain unwrap of the
+        // outer pair would leave it bold; the full rewrite takes both off.
+        let text = "****word****"
+        let edit = Emphasis.toggle(.strong, in: text as NSString, selection: NSRange(location: 6, length: 0))
+        equal(applying(edit, to: text), "word", "both pairs come off")
+        equal(edit?.selection, NSRange(location: 2, length: 0), "the caret stays between `wo` and `rd`")
+    }
+
+    suite("PR #29 review: a literal asterisk has no say in turning bold on or off") {
+        let text = "a*b"
+        let first = Emphasis.toggle(.strong, in: text as NSString, selection: NSRange(location: 1, length: 2))
+        let bolded = applying(first, to: text) ?? text
+        equal(bolded, "a***b**", "`b` goes bold, the `*` stays literal")
+        let second = Emphasis.toggle(.strong, in: bolded as NSString, selection: first?.selection ?? NSRange(location: 0, length: 0))
+        equal(applying(second, to: bolded), "a*b", "pressing again takes the bold back off")
+        check(Emphasis.toggle(.strong, in: "a * b" as NSString, selection: NSRange(location: 2, length: 1)) == nil,
+              "a selection of nothing but a literal asterisk still does nothing")
+    }
+
+    suite("PR #29 review: crossing mid-word repeats a pair when that is what pairs") {
+        let text = "**abc**d"
+        let edit = Emphasis.toggle(.emphasis, in: text as NSString, selection: NSRange(location: 3, length: 5))
+        equal(applying(edit, to: text), "**a******bc***d*", "bold `a`, bold italic `bc`, italic `d`")
+    }
+
     suite("a wrap next to an existing span still works and leaves it alone") {
         let text = "**bold** and plain"
         let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "plain"))

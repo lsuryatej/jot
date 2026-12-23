@@ -161,13 +161,19 @@ struct Emphasis: Equatable {
                 return ToggleEdit(range: span.range, replacement: content, selection: NSRange(location: place, length: 0))
             }
             // Otherwise write the whole thing out again, the way a selection
-            // of the span's text would, and keep the caret where it was.
+            // of the span's text would, and keep the caret where it was: just
+            // before the same visible character, or after the last one.
+            let next = (max(caret, span.contentRange.location)..<NSMaxRange(span.contentRange)).first {
+                !line.isMarker[$0 - lineRange.location]
+            }
+            if let next {
+                return restyle(kind, in: text, selection: span.contentRange, caret: next)
+            }
             guard let edit = restyle(kind, in: text, selection: span.contentRange, caret: nil) else { return nil }
-            let atEnd = caret >= NSMaxRange(span.contentRange)
             return ToggleEdit(
                 range: edit.range,
                 replacement: edit.replacement,
-                selection: NSRange(location: atEnd ? NSMaxRange(edit.selection) : edit.selection.location, length: 0)
+                selection: NSRange(location: NSMaxRange(edit.selection), length: 0)
             )
         }
 
@@ -226,6 +232,15 @@ struct Emphasis: Equatable {
         }
 
         var starSpans: [Emphasis] { spans.filter { $0.kind != .code } }
+
+        /// Whether a selected character has a say in turning a style on or
+        /// off: visible text that can carry it. A literal asterisk cannot
+        /// always (a marker next to it would change the run), so, as in
+        /// `reads(as:)`, it is left out.
+        func counts(_ index: Int) -> Bool {
+            let character = text.character(at: index)
+            return !isMarker[index] && !isCode[index] && !Emphasis.isWhitespace(character) && character != Emphasis.star
+        }
 
         func has(_ kind: Kind, at index: Int) -> Bool {
             kind == .strong ? strong[index] : emphasis[index]
@@ -306,7 +321,7 @@ struct Emphasis: Equatable {
         for item in work {
             for index in item.target.location..<NSMaxRange(item.target) {
                 let line = item.line
-                guard !line.isMarker[index], !line.isCode[index], !isWhitespace(line.text.character(at: index)) else { continue }
+                guard line.counts(index) else { continue }
                 meaningful += 1
                 if !line.has(kind, at: index) { allHave = false }
             }
@@ -323,9 +338,7 @@ struct Emphasis: Equatable {
         var rewrites: [Rewrite] = []
         for item in work {
             let line = item.line
-            let hasMeaningful = (item.target.location..<NSMaxRange(item.target)).contains { index in
-                !line.isMarker[index] && !line.isCode[index] && !isWhitespace(line.text.character(at: index))
-            }
+            let hasMeaningful = (item.target.location..<NSMaxRange(item.target)).contains { line.counts($0) }
             guard hasMeaningful else { continue }
 
             // Rewrite every span the selection touches, whole, and every span
@@ -349,11 +362,12 @@ struct Emphasis: Equatable {
                 if kind == .strong { strong[index] = turnOn } else { emphasis[index] = turnOn }
             }
 
-            // Where bold and italic cross, the run cut to make them nest can
-            // be either one, and the markers sometimes only parse back right
-            // one way round.
-            let attempts = [false, true].lazy.compactMap { cutLonger -> (text: String, offsets: [Int: Int])? in
-                guard let written = write(region, of: line, strong: strong, emphasis: emphasis, cutLonger: cutLonger) else { return nil }
+            // Where bold and italic cross there is more than one way to write
+            // the markers, and mid-word some of them run together into an
+            // asterisk run that pairs differently. The first that parses back
+            // right wins, simplest first.
+            let attempts = [0, 1, 2, 3].lazy.compactMap { layout -> (text: String, offsets: [Int: Int])? in
+                guard let written = write(region, of: line, strong: strong, emphasis: emphasis, layout: layout) else { return nil }
                 let newLine = line.text.replacingCharacters(in: region, with: written.text) as NSString
                 return line.reads(as: StyledLine(newLine), strong: strong, emphasis: emphasis, loose: item.target) ? written : nil
             }
@@ -420,7 +434,9 @@ struct Emphasis: Equatable {
     /// Writes `region` of `line` out again with markers for `strong` and
     /// `emphasis`, returning the new text and, for each visible character
     /// (by its index relative to `region`), where it lands in that text.
-    private static func write(_ region: NSRange, of line: StyledLine, strong: [Bool], emphasis: [Bool], cutLonger: Bool = false) -> (text: String, offsets: [Int: Int])? {
+    private static func write(_ region: NSRange, of line: StyledLine, strong: [Bool], emphasis: [Bool], layout: Int = 0) -> (text: String, offsets: [Int: Int])? {
+        let cutLonger = layout & 1 != 0
+        let repeatOverlap = layout & 2 != 0
         let characters = (region.location..<NSMaxRange(region)).filter { !line.isMarker[$0] }
 
         struct Run { var kind: Kind; var low: Int; var high: Int }   // positions in `characters`
@@ -453,7 +469,12 @@ struct Emphasis: Equatable {
 
         // Markers must nest. Where a bold run and an italic run cross, the
         // shorter (or with `cutLonger`, the longer) is cut at the other's
-        // edge so each piece sits wholly inside or wholly outside it.
+        // edge so each piece sits wholly inside or wholly outside it. With
+        // `repeatOverlap` the run left whole is also repeated over the
+        // overlap. That changes no style, but it changes how many asterisks
+        // sit together, which is sometimes what lets them pair:
+        // `**a******bc***d*` where `**a*bc****d*` reads wrong.
+        var repeats: [Run] = []
         var crossing = true
         while crossing {
             crossing = false
@@ -464,9 +485,11 @@ struct Emphasis: Equatable {
                     let cut: [Run?]
                     if (x.high - x.low < y.high - y.low) != cutLonger {
                         cut = [trimmed(Run(kind: x.kind, low: x.low, high: y.low)), trimmed(Run(kind: x.kind, low: y.low, high: x.high))]
+                        if repeatOverlap, let overlap = trimmed(Run(kind: y.kind, low: y.low, high: x.high)) { repeats.append(overlap) }
                         runs.remove(at: a)
                     } else {
                         cut = [trimmed(Run(kind: y.kind, low: y.low, high: x.high)), trimmed(Run(kind: y.kind, low: x.high, high: y.high))]
+                        if repeatOverlap, let overlap = trimmed(Run(kind: x.kind, low: y.low, high: x.high)) { repeats.append(overlap) }
                         runs.remove(at: b)
                     }
                     runs.append(contentsOf: cut.compactMap { $0 })
@@ -475,6 +498,9 @@ struct Emphasis: Equatable {
                 }
             }
         }
+        // Added only now, so they never feed the loop above. One that ends
+        // up crossing something is caught by the check on the result.
+        runs += repeats
 
         func marker(_ kind: Kind) -> [unichar] { kind == .strong ? [star, star] : [star] }
         var output: [unichar] = []
@@ -631,14 +657,27 @@ struct Emphasis: Equatable {
 
         var spans: [Emphasis] = []
         var openers: [Int] = []
+        // Whether an opener can pair with a closer depends on the closer only
+        // through its length mod 3 and whether it can open too. After a
+        // search for one of those six kinds of closer comes up empty, the
+        // openers it looked at are known not to pair with that kind, so the
+        // next search for it stops above them (CommonMark's openers_bottom).
+        // Without this a long line of unpaired openers is scanned again for
+        // every closer.
+        var bottom = Array(repeating: 0, count: 6)
+        func removeOpener(at slot: Int) {
+            openers.remove(at: slot)
+            for kind in bottom.indices where bottom[kind] > slot { bottom[kind] -= 1 }
+        }
         for closer in delimiters.indices {
             if delimiters[closer].canClose {
+                let kind = (delimiters[closer].length % 3) * 2 + (delimiters[closer].canOpen ? 1 : 0)
                 while delimiters[closer].remaining > 0 {
                     // The nearest opener that can pair with this closer. The
                     // "rule of 3" is what makes `***a***` and `*a**b*` read
                     // the way every other markdown renderer reads them.
                     var found: Int?
-                    for slot in openers.indices.reversed() {
+                    for slot in (min(bottom[kind], openers.count)..<openers.count).reversed() {
                         let opener = delimiters[openers[slot]]
                         let either = opener.canClose || delimiters[closer].canOpen
                         let sum = opener.length + delimiters[closer].length
@@ -646,7 +685,10 @@ struct Emphasis: Equatable {
                         found = slot
                         break
                     }
-                    guard let slot = found else { break }
+                    guard let slot = found else {
+                        bottom[kind] = openers.count
+                        break
+                    }
                     let opener = openers[slot]
                     let use = delimiters[opener].remaining >= 2 && delimiters[closer].remaining >= 2 ? 2 : 1
                     let open = NSRange(
@@ -665,7 +707,8 @@ struct Emphasis: Equatable {
                     // Anything still open between the two can no longer pair
                     // with anything: it would cross this span.
                     openers.removeSubrange((slot + 1)...)
-                    if delimiters[opener].remaining == 0 { openers.remove(at: slot) }
+                    for kind in bottom.indices { bottom[kind] = min(bottom[kind], openers.count) }
+                    if delimiters[opener].remaining == 0 { removeOpener(at: slot) }
                 }
             }
             if delimiters[closer].canOpen, delimiters[closer].remaining > 0 {

@@ -79,6 +79,21 @@ func runEmphasisWiringTests() {
         equal(nested.emphasisMarkers.count, 4, "all eight asterisks still fold")
     }
 
+    suite("a repeated italic pair renders once (PR #29 review)") {
+        let view = makeEmphasisView("**a******bc***d*")
+        check(hasTrait(.boldFontMask, font(in: view, at: 2)) && !hasTrait(.italicFontMask, font(in: view, at: 2)), "`a` is bold only")
+        check(hasTrait(.boldFontMask, font(in: view, at: 9)) && hasTrait(.italicFontMask, font(in: view, at: 9)), "`bc` is bold italic")
+        check(!hasTrait(.boldFontMask, font(in: view, at: 14)) && hasTrait(.italicFontMask, font(in: view, at: 14)), "`d` is italic only")
+        equal(view.emphasisMarkers.flatMap { $0.location..<NSMaxRange($0) }.count, 12, "all twelve asterisks fold")
+    }
+
+    suite("a long line of unpaired openers still pairs every closer (PR #29 review)") {
+        let text = String(repeating: "*a ", count: 300) + String(repeating: "b**c b**c ", count: 300)
+        let spans = Emphasis.matches(in: text as NSString)
+        equal(spans.count, 300, "one bold span per `b**c b**c` pair")
+        check(spans.allSatisfy { $0.kind == .strong }, "and the lone `*`s stay literal")
+    }
+
     // MARK: - Markers reach the fold list
 
     suite("a strong span registers both markers for folding") {
