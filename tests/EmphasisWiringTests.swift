@@ -69,6 +69,16 @@ func runEmphasisWiringTests() {
               "all six asterisks fold")
     }
 
+    suite("bold inside bold is no heavier than bold (PR #29 review)") {
+        let nested = makeEmphasisView("****one****")
+        let single = makeEmphasisView("**one**")
+        equal(font(in: nested, at: 4), font(in: single, at: 2), "the second strong span adds no weight")
+        equal(nested.textStorage?.attribute(.strokeWidth, at: 4, effectiveRange: nil) as? CGFloat,
+              single.textStorage?.attribute(.strokeWidth, at: 2, effectiveRange: nil) as? CGFloat,
+              "nor a heavier synthetic stroke")
+        equal(nested.emphasisMarkers.count, 4, "all eight asterisks still fold")
+    }
+
     // MARK: - Markers reach the fold list
 
     suite("a strong span registers both markers for folding") {

@@ -142,7 +142,33 @@ struct Emphasis: Equatable {
             let content = text.substring(with: span.contentRange)
             let shifted = caret - (span.contentRange.location - span.range.location)
             let place = min(max(span.range.location, shifted), span.range.location + span.contentRange.length)
-            return ToggleEdit(range: span.range, replacement: content, selection: NSRange(location: place, length: 0))
+            // Taking out just this pair can leave the asterisks around it
+            // pairing up differently (`a***bc****`), so the line is checked
+            // like any other rewrite.
+            let lineRange = text.lineRange(for: span.range)
+            var contentsEnd = 0
+            text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: span.range)
+            let lineText = text.substring(with: NSRange(location: lineRange.location, length: contentsEnd - lineRange.location)) as NSString
+            let line = StyledLine(lineText)
+            var strong = line.strong, emphasis = line.emphasis
+            for index in span.contentRange.location..<NSMaxRange(span.contentRange) {
+                let local = index - lineRange.location
+                guard !line.isMarker[local], !line.isCode[local] else { continue }
+                if kind == .strong { strong[local] = false } else { emphasis[local] = false }
+            }
+            let unwrapped = lineText.replacingCharacters(in: NSRange(location: span.range.location - lineRange.location, length: span.range.length), with: content) as NSString
+            if line.reads(as: StyledLine(unwrapped), strong: strong, emphasis: emphasis, loose: nil) {
+                return ToggleEdit(range: span.range, replacement: content, selection: NSRange(location: place, length: 0))
+            }
+            // Otherwise write the whole thing out again, the way a selection
+            // of the span's text would, and keep the caret where it was.
+            guard let edit = restyle(kind, in: text, selection: span.contentRange, caret: nil) else { return nil }
+            let atEnd = caret >= NSMaxRange(span.contentRange)
+            return ToggleEdit(
+                range: edit.range,
+                replacement: edit.replacement,
+                selection: NSRange(location: atEnd ? NSMaxRange(edit.selection) : edit.selection.location, length: 0)
+            )
         }
 
         // An empty pair the caret is sitting in, most likely the one the last
@@ -205,25 +231,34 @@ struct Emphasis: Equatable {
             kind == .strong ? strong[index] : emphasis[index]
         }
 
-        /// What the line looks like on screen, for comparing two versions of
-        /// it: each visible character, and for the ones that are not
-        /// whitespace or a literal asterisk, the styles they carry. Styling a
-        /// space changes nothing anyone can see, and a marker can sit next to
-        /// neither, so the markers often have to leave one out.
-        func appearance(strong: [Bool]? = nil, emphasis: [Bool]? = nil) -> [String] {
+        /// What the line looks like on screen: each visible character in
+        /// order, with its index in this line and the styles it carries.
+        func looks(strong: [Bool]? = nil, emphasis: [Bool]? = nil) -> [(index: Int, character: unichar, style: String)] {
             let strong = strong ?? self.strong
             let emphasis = emphasis ?? self.emphasis
-            var result: [String] = []
-            for index in 0..<text.length where !isMarker[index] {
-                let character = text.character(at: index)
-                let unit = String(utf16CodeUnits: [character], count: 1)
-                if Emphasis.isWhitespace(character) || character == Emphasis.star {
-                    result.append(unit)
-                } else {
-                    result.append(unit + (isCode[index] ? "c" : "") + (strong[index] ? "b" : "") + (emphasis[index] ? "i" : ""))
-                }
+            return (0..<text.length).filter { !isMarker[$0] }.map { index in
+                (index, text.character(at: index), (isCode[index] ? "c" : "") + (strong[index] ? "b" : "") + (emphasis[index] ? "i" : ""))
             }
-            return result
+        }
+
+        /// Whether `new` reads as this line with `strong` and `emphasis`
+        /// applied: the same visible text, every character styled as
+        /// intended. Styling a space changes nothing anyone can see, so
+        /// whitespace is compared as text only. So is a literal asterisk
+        /// inside `loose` (the user's selection): a marker cannot sit next to
+        /// one, so the markers often have to leave it out. Outside the
+        /// selection an asterisk must keep its style like anything else.
+        func reads(as new: StyledLine, strong: [Bool], emphasis: [Bool], loose: NSRange?) -> Bool {
+            let old = looks(strong: strong, emphasis: emphasis)
+            let now = new.looks()
+            guard old.count == now.count else { return false }
+            for (a, b) in zip(old, now) {
+                guard a.character == b.character else { return false }
+                if Emphasis.isWhitespace(a.character) { continue }
+                if a.character == Emphasis.star, let loose, NSLocationInRange(a.index, loose) { continue }
+                guard a.style == b.style else { return false }
+            }
+            return true
         }
     }
 
@@ -314,9 +349,15 @@ struct Emphasis: Equatable {
                 if kind == .strong { strong[index] = turnOn } else { emphasis[index] = turnOn }
             }
 
-            guard let written = write(region, of: line, strong: strong, emphasis: emphasis) else { return nil }
-            let newLine = line.text.replacingCharacters(in: region, with: written.text) as NSString
-            guard StyledLine(newLine).appearance() == line.appearance(strong: strong, emphasis: emphasis) else { return nil }
+            // Where bold and italic cross, the run cut to make them nest can
+            // be either one, and the markers sometimes only parse back right
+            // one way round.
+            let attempts = [false, true].lazy.compactMap { cutLonger -> (text: String, offsets: [Int: Int])? in
+                guard let written = write(region, of: line, strong: strong, emphasis: emphasis, cutLonger: cutLonger) else { return nil }
+                let newLine = line.text.replacingCharacters(in: region, with: written.text) as NSString
+                return line.reads(as: StyledLine(newLine), strong: strong, emphasis: emphasis, loose: item.target) ? written : nil
+            }
+            guard let written = attempts.first else { return nil }
 
             rewrites.append(Rewrite(
                 range: NSRange(location: item.lineStart + region.location, length: region.length),
@@ -379,7 +420,7 @@ struct Emphasis: Equatable {
     /// Writes `region` of `line` out again with markers for `strong` and
     /// `emphasis`, returning the new text and, for each visible character
     /// (by its index relative to `region`), where it lands in that text.
-    private static func write(_ region: NSRange, of line: StyledLine, strong: [Bool], emphasis: [Bool]) -> (text: String, offsets: [Int: Int])? {
+    private static func write(_ region: NSRange, of line: StyledLine, strong: [Bool], emphasis: [Bool], cutLonger: Bool = false) -> (text: String, offsets: [Int: Int])? {
         let characters = (region.location..<NSMaxRange(region)).filter { !line.isMarker[$0] }
 
         struct Run { var kind: Kind; var low: Int; var high: Int }   // positions in `characters`
@@ -411,8 +452,8 @@ struct Emphasis: Equatable {
         }
 
         // Markers must nest. Where a bold run and an italic run cross, the
-        // shorter is cut at the other's edge so each piece sits wholly inside
-        // or wholly outside it.
+        // shorter (or with `cutLonger`, the longer) is cut at the other's
+        // edge so each piece sits wholly inside or wholly outside it.
         var crossing = true
         while crossing {
             crossing = false
@@ -421,7 +462,7 @@ struct Emphasis: Equatable {
                     let x = runs[a], y = runs[b]
                     guard x.low < y.low, y.low < x.high, x.high < y.high else { continue }
                     let cut: [Run?]
-                    if x.high - x.low < y.high - y.low {
+                    if (x.high - x.low < y.high - y.low) != cutLonger {
                         cut = [trimmed(Run(kind: x.kind, low: x.low, high: y.low)), trimmed(Run(kind: x.kind, low: y.low, high: x.high))]
                         runs.remove(at: a)
                     } else {

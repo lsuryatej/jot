@@ -299,6 +299,38 @@ func runFormattingShortcutTests() {
               "nor rewritten as part of a bigger span")
     }
 
+    suite("PR #29 review: a caret unwrap that would re-pair other asterisks is refused") {
+        // `bc` is bold italic with one literal `*` after; taking out only the
+        // bold pair leaves `a*bc**`, where nothing pairs at all.
+        let text = "a***bc****"
+        check(Emphasis.toggle(.strong, in: text as NSString, selection: NSRange(location: 5, length: 0)) == nil,
+              "refused rather than losing the italic")
+        let plain = "x ***word*** y"
+        equal(applying(Emphasis.toggle(.strong, in: plain as NSString, selection: NSRange(location: 7, length: 0)), to: plain),
+              "x *word* y", "the ordinary bold-italic unwrap still works")
+        let nested = "****x****"
+        equal(applying(Emphasis.toggle(.strong, in: nested as NSString, selection: NSRange(location: 4, length: 0)), to: nested),
+              "x", "bold inside bold unwraps all the way, since it renders as one bold")
+    }
+
+    suite("PR #29 review: a literal asterisk outside the selection keeps its style") {
+        let text = "**a * b**"
+        check(Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "a")) == nil,
+              "unbolding `a` cannot keep the unselected `*` bold, so it is refused")
+        let loose = "a * b"
+        equal(applying(Emphasis.toggle(.strong, in: loose as NSString, selection: range(loose, "a *")), to: loose),
+              "**a** * b", "a selected literal asterisk may stay outside the markers")
+    }
+
+    suite("PR #29 review: crossing bold and italic tries both ways of cutting") {
+        // Cutting the italic run at the bold edge would put `**` and `*`
+        // side by side mid-word, where they no longer pair; cutting the bold
+        // run instead parses back right.
+        let text = "**ab c**d ef gh"
+        let edit = Emphasis.toggle(.emphasis, in: text as NSString, selection: NSRange(location: 5, length: 4))
+        equal(applying(edit, to: text), "**ab** ***c**d* ef gh", "italic over `cd` crossing out of the bold run")
+    }
+
     suite("a wrap next to an existing span still works and leaves it alone") {
         let text = "**bold** and plain"
         let edit = Emphasis.toggle(.strong, in: text as NSString, selection: range(text, "plain"))
