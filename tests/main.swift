@@ -88,6 +88,7 @@ runPinnedNotesTests()
 runDailyNoteTests()
 runFreshNoteTests()
 runSyncEditTests()
+runCommandLineTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {
