@@ -116,6 +116,8 @@ struct SettingsPaneView: View {
     let category: SettingsCategory
     @ObservedObject var settings: SettingsManager
     @ObservedObject var notesManager: NotesManager
+    /// What installing the `jot` command said.
+    @State private var commandLinkMessage: String?
 
     /// The font picker edits whichever note is currently open, not the app-wide
     /// default — so changing it on one note no longer changes every other one.
@@ -204,8 +206,29 @@ struct SettingsPaneView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            commandLineSection
         }
         .formStyle(.grouped)
+    }
+
+    /// Nothing in a build without the tool.
+    @ViewBuilder
+    private var commandLineSection: some View {
+        if let link = CommandLink.inApp() {
+            Section("Command Line") {
+                Button("Install the jot Command") {
+                    do { commandLinkMessage = try link.install(at: nil) }
+                    catch { commandLinkMessage = error.localizedDescription }
+                }
+                Text(commandLinkMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? "Lets you add to, list and search notes from a terminal. Try jot help.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - Appearance

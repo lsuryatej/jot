@@ -79,12 +79,13 @@ pointing at a copy that no longer exists, and the next `brew install` reports
    line below becomes a checkbox.
 5. Type `5m timer` anywhere and a countdown starts.
 6. Move between notes with **Cmd+Option+←/→** or a two-finger swipe.
-7. Click the menu bar icon to show or hide Jot; right-click it for Settings,
+7. Press **Cmd+K** to find any note or command by name.
+8. Click the menu bar icon to show or hide Jot; right-click it for Settings,
    updates, and Quit. **Cmd+,** opens Settings while Jot is in front.
 
 ## Writing
 
-Everything is plain text on disk. Each feature below reads structure out of
+Every note is a Markdown file on disk. Each feature below reads structure out of
 what you typed and styles it on screen, but the file keeps exactly your
 characters, so a note is still readable in `cat` and still renders as
 markdown in Obsidian, Bear, or GitHub.
@@ -225,6 +226,15 @@ Click one to copy it.
   `total`, `avg` and `count` stacked under each other all describe the same
   group. A total typed after a blank line covers the group just above the
   gap. If you define a variable called `total`, your variable wins.
+- **Tags:** put a `#tag` on lines anywhere in a note, `coffee 4.50 #food`,
+  and `total #food` adds up the ones above it. `average` and `count` work too.
+- **`prev`** is the result of the nearest line above that has one.
+- **Durations:** `1:30 + 0:45` is `2:15`, in hours and minutes or
+  `h:mm:ss`, and a column of them has a total.
+- **Dates:** `days until 25 Dec`, `24 Dec 2026 + 3 weeks`, or one date minus
+  another. A date alone on a line stays a date.
+- **Time zones:** `3pm IST in New York`, `time in Tokyo`. Offline, from macOS's
+  own zone data. `IST` means India.
 - **Functions:** `sqrt`, `abs`, `round` (with an optional number of
   decimals, `round(2.345, 2)`), `floor`, `ceil`, `ln`, `log`, `min`, `max`,
   and the constant `pi`.
@@ -292,6 +302,31 @@ a two-finger swipe; moving past the last note starts a new one. With the
 header hidden, a brief badge names the note you landed on. Blank notes are
 tidied away as you move between notes.
 
+**Command palette.** **Cmd+K** lists your recent notes and every command.
+Type a few letters of either and press Return. If nothing matches, Return
+starts a note with what you typed.
+
+**Pinned notes.** Give a note a number from 1 to 9 under Pinned Notes, in the
+right-click menu or the palette, and **Cmd+1** to **Cmd+9** opens it. Pinning
+to a number that is taken moves it.
+
+**Notes tied to what you are doing.** Tie a note to the app you came from, or
+to the website or folder open in it, from the same menu ("Tie Note to
+Xcode"). From then on the hotkey opens that note whenever you are there: the
+website first, then the folder, then the app. Websites work with Safari,
+Chrome, Edge, Brave, Arc and Vivaldi, by host name, so a note tied to
+`github.com` opens on every page there. Safari doesn't tell other apps that a
+window is private, so a private Safari window counts like any other. In
+Firefox, tie the note to the app.
+
+**Today's note.** Today's Note, in the palette, the menus or `jot://today`,
+opens a note headed with the date, and makes it the first time each day.
+Nothing is saved until you write in it.
+
+**A fresh note after a while.** Off by default. Settings → General can have
+the hotkey start a new note once Jot has been hidden for 5 minutes, 15
+minutes or an hour.
+
 **Reorder.** **Cmd+Option+↑** and **Cmd+Option+↓** walk the open note up or down
 the list one slot at a time. In the Screen Edge sidebar, hover a card and
 drag it by the grip in its corner; the stack parts around the drag and the
@@ -335,16 +370,30 @@ as is. Export never overwrites a file; a name already taken gets a number.
 share target: Mail, Messages, AirDrop, Notes, and so on.
 
 **Apple Notes sync.** Off by default. Turn it on in Settings → Privacy & Sync
-and each note is pushed into a "Jot" folder in Apple Notes, one direction
-only, with its images coming along. Nothing written there is ever read back,
-and deleting a note in Jot never deletes it in Notes. In Dock mode the Jot
+and each note is copied into a "Jot" folder in Apple Notes, one direction
+only, with its images coming along. Nothing written there is read back. A
+note you edit in Apple Notes, or that has something in it Jot can't write
+(a table, a drawing, a native checklist), is left alone from then on, and Jot
+says so once. Deleting a note in Jot never deletes it in Notes. In Dock mode the Jot
 menu also has **Sync to Apple Notes** for an immediate push.
 
-**Where notes live.** `~/Library/Application Support/Jot/notes.json`, written
-atomically and debounced, with ten rotating dated backups kept in `Backups/`
-alongside it. Images live in `Attachments/`, Recently Deleted in
-`trash.json`, and command extensions in `Extensions/`. Settings are in `UserDefaults`
-under `com.suryatejlalam.Jot`.
+**Where notes live.** In `~/Library/Application Support/Jot/Notes`, one `.md`
+file per note with images in `Attachments/` beside them. Edit them in any
+editor and Jot picks the change up. What Markdown has no place for (order,
+fonts, pins, ties) is in a hidden `.jot/index.json`; without it you lose
+those, never text. If a note changes in Jot and outside it at the same
+moment, both versions are kept.
+
+Settings → Privacy & Sync has **Move Notes Folder…**, for a folder you'd
+rather have in Documents or an Obsidian vault. Notes are copied and checked
+before Jot switches, and the old folder stays. Outside the notes folder, in
+`~/Library/Application Support/Jot`, are ten rotating dated backups
+(`Backups/`), Recently Deleted (`trash.json`) and command extensions
+(`Extensions/`). Settings are in `UserDefaults` under
+`com.suryatejlalam.Jot`.
+
+Updating from 1.7 or earlier moves your notes into the folder on first
+launch, and keeps the old `notes.json` as it was.
 
 ## Automation
 
@@ -355,12 +404,33 @@ Terminal can drive Jot:
 |---|---|
 | `jot://new?text=…` | Start a new note, optionally with text |
 | `jot://append?text=…` | Add a line to the current note |
+| `jot://today?text=…` | Open today's note, optionally adding a line |
 | `jot://search?q=…` | Open search across all notes |
 | `jot://open?index=2` | Show the second note |
 | `jot://show` / `jot://toggle` | Show Jot / show or hide it |
 
 Add `x-success=` with a URL to be called back when the command finishes.
 There is deliberately no link that deletes or overwrites anything.
+
+**Command line.** Jot comes with a `jot` command that works on the notes
+folder directly, whether or not Jot is open. Turn it on in Settings → General,
+or run `/Applications/Jot.app/Contents/Helpers/jot install-cli`.
+
+```
+jot new "Call the bank"
+pbpaste | jot new
+jot add Groceries "- oat milk"
+jot today "Shipped the build"
+jot list
+jot show Groceries
+jot search milk
+```
+
+Name a note by its title, the start of it, its number in `jot list`, or its
+id. If several fit, `jot` lists them and changes nothing. `--json` gives
+output for scripts. macOS has its own `jot`, which prints numbers; it stays
+at `/usr/bin/jot`. To keep both, install Jot's under another name:
+`jot install-cli ~/bin/jotnotes`.
 
 **Command extensions.** Off by default. Turn them on in Settings → Privacy &
 Sync, click **Open Extensions Folder**, and add a folder per extension with an
@@ -480,7 +550,9 @@ Settings → Shortcuts lists these too.
 | Shortcut | Action |
 |---|---|
 | **Option+A** (configurable) | Show or hide Jot from anywhere on macOS |
+| **Cmd+K** | Command palette: find a note or a command |
 | **Cmd+N** | New note |
+| **Cmd+1** to **Cmd+9** | Open a pinned note |
 | **Cmd+Option+→** / **Cmd+Option+←** | Next / previous note |
 | **Cmd+Option+↑** / **Cmd+Option+↓** | Move the current note up / down the list |
 | **Shift+Cmd+Delete** | Delete the current note (Cmd+Z brings it back) |
@@ -513,9 +585,9 @@ Cut, Copy, Paste, Select All, Undo and Redo are the standard
 Cmd+X/C/V/A/Z/Shift+Cmd+Z you'd expect anywhere on macOS.
 
 The menu bar only shows in Dock mode. Everywhere else, right-click in a note
-for Bold, Italic, Bigger, Smaller, Move Note Up/Down and Delete Note, and
-right-click the menu bar icon for New Note, Delete Note, Collect Clipboard,
-Export, Recently Deleted, Restore from Backup, Check for Updates, Settings
+for Bold, Italic, Bigger, Smaller, Pinned Notes, Tie Note, Move Note Up/Down
+and Delete Note, and right-click the menu bar icon for New Note, Delete Note,
+Today's Note, Pinned Notes, Tie Note, Collect Clipboard, Export, Recently Deleted, Restore from Backup, Check for Updates, Settings
 and Quit.
 
 ## Accessibility
@@ -572,6 +644,11 @@ Permissions macOS may ask for, each only when you use the feature:
 - **Notifications**, the first time you type a `remind` line.
 - **Automation (Notes)**, the first time Apple Notes sync runs. It talks to
   Notes.app locally via AppleScript and never touches the network.
+
+- **Automation (your browser, or Finder)**, the first time you tie a note to a
+  website or a folder. After that Jot asks which one is open when you press
+  the hotkey, and only if some note is tied to one. Only the host name or the
+  folder is kept, in your notes folder.
 
 The global hotkey needs no Accessibility permission, and OCR runs on device.
 
@@ -651,7 +728,7 @@ File-by-file layout, what's tested where, and build-output details live in
 Most "quick note" apps on macOS are either a $5-59 indie tool (Antinote,
 Numi, Soulver) or a full Electron shell burning 150MB+ before you've typed a
 word. Jot does the scratchpad basics, math that works, images you can drop
-in, quick recall, in a download of about 1.2 MB.
+in, quick recall, in a download of about 2.2 MB.
 
 ### How it compares
 
@@ -662,7 +739,7 @@ Jot versus what they charge for.
 | | **Jot** | [Antinote](https://antinote.io/) | [Numi](https://numi.app/) | [Soulver 4](https://soulver.app/) |
 |---|---|---|---|---|
 | Price | Free, open source | $5 one-time | Free; $29.99 unlocks unlimited notes + iCloud | $59 one-time (+ optional data subscription) |
-| Size | ~1.2 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
+| Size | ~2.2 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
 | Inline math with variables | Yes | Yes | Yes | Yes |
 | Unit conversion | Yes, offline | Yes | Yes | Yes |
 | Currency conversion | Yes, opt-in live rates | Yes, live rates, incl. crypto | Yes, live rates, incl. crypto | Yes, live by default |
@@ -673,7 +750,7 @@ Jot versus what they charge for.
 | Search across all notes | Yes | Yes | N/A | Yes |
 | Long links collapse to their domain | Yes | Yes | N/A | N/A |
 | Sync across devices | No | Optional iCloud; iOS app in development | iCloud, paid | iCloud; iPhone and iPad apps |
-| Scripting / themes | Opt-in JS command extensions (sandboxed, no network), `jot://` URL scheme; themes (notes) | JS extensions, URL schemes, CLI, Shortcuts; themes | JS plugins, CLI, Alfred | CLI, URL schemes, Automator |
+| Scripting / themes | Opt-in JS command extensions (sandboxed, no network), `jot://` URL scheme, `jot` command line; themes (notes) | JS extensions, URL schemes, CLI, Shortcuts; themes | JS plugins, CLI, Alfred | CLI, URL schemes, Automator |
 | Apple Notes / export | One-way Apple Notes sync, opt-in; Markdown export (Obsidian-ready) | One-click export (also Obsidian, Bear) | No | No |
 | Network requests | One daily update check (can be turned off); live rates opt-in | Rates, update checks, iCloud; each has its own switch | Live rates; iCloud if paid | Live data on by default |
 | Platforms | macOS | macOS | macOS, Windows, Linux | macOS, iPhone, iPad |
@@ -691,6 +768,7 @@ one anonymous update check a day that you can turn off, live rates opt-in.
 
 - No sync across devices.
 - Apple Notes sync is one-way, nothing written there is read back.
+- iCloud Drive as the notes folder hasn't been tested yet.
 - The build targets `arm64` only.
 
 ## License
