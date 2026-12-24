@@ -92,7 +92,11 @@ enum LinkShrink {
                 if shifted.range.location >= NSMaxRange(touched) { kept.append(shifted) }
             }
         }
-        kept.append(contentsOf: matches(in: text, range: touched))
+        // One line at a time: given two garbled lines in one call,
+        // NSDataDetector sometimes misses a link it finds in the line alone.
+        ns.enumerateSubstrings(in: touched, options: [.byLines, .substringNotRequired]) { _, _, line, _ in
+            kept.append(contentsOf: matches(in: text, range: line))
+        }
         return kept.sorted { $0.range.location < $1.range.location }
     }
 }
