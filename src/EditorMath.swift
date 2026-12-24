@@ -19,6 +19,7 @@ extension ChecklistTextView {
     /// The margin's text, top to bottom, for tests.
     var mathResultTextsForTesting: [String] { mathResults.map(\.text) }
 
+    /// Always handed `parsedText`, so sums in fenced code are not math.
     func documentMath(_ ns: NSString) -> [MathExpression.LineResult?] {
         let text = ns as String
         if let mathCache, mathCache.text == text { return mathCache.results }
@@ -36,8 +37,8 @@ extension ChecklistTextView {
         if !reusingCache { mathCache = nil }
         // Math results are a parse of the text, so they stay out of a code
         // block like every other parser.
-        guard let textStorage, !isCodeMode else { mathResults = []; return }
-        let ns = textStorage.string as NSString
+        guard !isCodeMode else { mathResults = []; return }
+        let ns = parsedText
         var ranges: [NSRange] = []
         ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: [.byLines, .substringNotRequired]) { _, lineRange, _, _ in
             ranges.append(lineRange)

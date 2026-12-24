@@ -65,6 +65,7 @@ final class ChecklistTextView: NSTextView {
     var codeKeyword: String = CodeBlock.defaultKeyword {
         didSet {
             guard codeKeyword != oldValue else { return }
+            fenceCache = nil
             applyChecklistStyling()
         }
     }
@@ -73,6 +74,7 @@ final class ChecklistTextView: NSTextView {
     var ink: InkTheme = .system {
         didSet {
             guard ink != oldValue else { return }
+            codeColors = CodeInk.colors(for: ink)
             textColor = ink.text
             insertionPointColor = ink.text
             applyChecklistStyling()
@@ -117,6 +119,17 @@ final class ChecklistTextView: NSTextView {
     /// keyword changes how every *other* line is drawn, which a restyle
     /// limited to the edited line would not pick up.
     var wasCodeMode = false
+
+    /// The fenced code blocks in the current text; nil after an edit until
+    /// something asks. See `fenceMap`.
+    var fenceCache: FenceMap?
+
+    /// The fenced blocks as of the last edit, so the next one can tell which
+    /// of them it opened, closed or changed the colours of.
+    var lastFencedBlocks: [FencedBlock] = []
+
+    /// What code between fences is coloured with on the current paper.
+    lazy var codeColors: [CodeHighlighter.Kind: NSColor] = CodeInk.colors(for: ink)
 
     /// Renders the first line larger and bolder, so a note reads as a titled
     /// card without the title being a separate field. The text stays plain.

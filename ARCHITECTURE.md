@@ -25,6 +25,8 @@ finding where a given piece of behaviour lives.
 | `src/TextStatistics.swift` | Word counts and selection sum/average |
 | `src/Checklist.swift` | Checklist parsing, rewriting, and list mode |
 | `src/CodeBlock.swift` | Code-block keyword matching and the copyable body |
+| `src/CodeFence.swift` | Finding fenced code blocks, and blanking them out for every other parser |
+| `src/CodeHighlighter.swift` | Comments, strings, numbers and keywords in fenced code, per language |
 | `src/OrderedList.swift` | Numbered list parsing and continuation |
 | `src/ListMove.swift` | Moving list items (keyboard and drag), nesting and renumbering |
 | `src/Headings.swift` | Heading line parsing and marker ranges |
@@ -53,6 +55,7 @@ finding where a given piece of behaviour lives.
 | `src/EditorFormatting.swift` | Checklist, highlight, bold and italic commands |
 | `src/EditorLists.swift` | List mode, and moving list items by keyboard or drag |
 | `src/EditorCodeBlocks.swift` | The `code` keyword as the editor acts on it |
+| `src/EditorFences.swift` | Fenced code in the editor: its colours, and what an edit to a fence repaints |
 | `src/EditorMouse.swift` | Clicks and cursors |
 | `src/EditorImages.swift` | Placing, sizing and tinting inline images |
 | `src/EditorImageEditing.swift` | Images as single characters: selecting, typing beside, deleting, resizing |
@@ -84,7 +87,7 @@ finding where a given piece of behaviour lives.
 
 ## Test isolation
 
-`NotesManager`, `NoteStore`, `MathExpression`, `Checklist`, `CodeBlock`, `OrderedList`, `ListMove`,
+`NotesManager`, `NoteStore`, `MathExpression`, `Checklist`, `CodeBlock`, `CodeFence`, `CodeHighlighter`, `OrderedList`, `ListMove`,
 `GlobalSearch`, `LinkShrink`, and `Attachments` are deliberately free of
 SwiftUI and AppKit, so every rule in them is covered by a dependency-free
 test. The theme parser, glass tints, and celebration configuration touch

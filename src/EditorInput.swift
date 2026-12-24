@@ -27,7 +27,7 @@ extension ChecklistTextView {
         // Cmd+Return runs a `::command` line. Claimed only when the caret's
         // line really is one, so Cmd+Return everywhere else is untouched.
         if flags == [.command], isFocusedEditor, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
-            let ns = string as NSString
+            let ns = parsedText
             let line = ns.substring(with: ns.lineRange(for: NSRange(location: min(selectedRange().location, ns.length), length: 0)))
             if ExtensionHost.parseInvocation(line) != nil {
                 NotificationCenter.default.post(name: .jotRunExtensionCommand, object: self)
@@ -173,10 +173,10 @@ extension ChecklistTextView {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         // Both are no-ops inside a code block, so the menu says so instead of
         // offering a command that would do nothing.
-        if item.action == #selector(toggleChecklist(_:)) { return !isCodeMode }
-        if item.action == #selector(toggleHighlight(_:)) { return !isCodeMode }
-        if item.action == #selector(toggleBold(_:)) { return !isCodeMode }
-        if item.action == #selector(toggleItalic(_:)) { return !isCodeMode }
+        if item.action == #selector(toggleChecklist(_:)) { return !isSelectionInCode }
+        if item.action == #selector(toggleHighlight(_:)) { return !isSelectionInCode }
+        if item.action == #selector(toggleBold(_:)) { return !isSelectionInCode }
+        if item.action == #selector(toggleItalic(_:)) { return !isSelectionInCode }
         if item.action == #selector(extractTextFromClipboardImage(_:)) { return true }
         return super.validateUserInterfaceItem(item)
     }
@@ -186,7 +186,7 @@ extension ChecklistTextView {
     override func insertNewline(_ sender: Any?) {
         // Nothing continues itself inside a code block: no checklist items, no
         // ordered numbering. Return inserts a newline and that is all.
-        guard !isCodeMode else {
+        guard !isSelectionInCode else {
             super.insertNewline(sender)
             return
         }
@@ -226,7 +226,10 @@ extension ChecklistTextView {
 
         // In list mode a plain line becomes an item as soon as you leave it,
         // so the whole note stays a list without any markers being typed.
-        if isListMode,
+        // Not while a code block is being typed, whose opening line would
+        // otherwise become an item and never open anything.
+        if isListMode, !CodeFence.isDelimiter(line),
+           !CodeFence.isBelowOpenFence(lineRange.location, in: string as NSString),
            lineRange.location > 0,
            Checklist.item(in: line) == nil,
            !line.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -309,11 +312,11 @@ extension ChecklistTextView {
     override func insertTab(_ sender: Any?) {
         // Tab indents checklist items everywhere else; in a code block it is
         // just a tab, which is what indenting code with it should do.
-        if isCodeMode || !indentSelection(by: 1) { super.insertTab(sender) }
+        if isSelectionInCode || !indentSelection(by: 1) { super.insertTab(sender) }
     }
 
     override func insertBacktab(_ sender: Any?) {
-        if isCodeMode || !indentSelection(by: -1) { super.insertBacktab(sender) }
+        if isSelectionInCode || !indentSelection(by: -1) { super.insertBacktab(sender) }
     }
 
     private func indentSelection(by levels: Int) -> Bool {
@@ -323,7 +326,7 @@ extension ChecklistTextView {
         let selection = selectedRange()
         let lineRange = ns.lineRange(for: selection)
         let block = ns.substring(with: lineRange)
-        guard let updated = Checklist.indented(block: block, by: levels) else { return false }
+        guard let updated = Checklist.indented(block: block, by: levels, skipping: fencedLines(in: lineRange)) else { return false }
 
         let unit = (Checklist.indentUnit as NSString).length
         let newSelection = selection.length > 0
@@ -384,7 +387,7 @@ extension ChecklistTextView {
     /// The list-note half of `paste(_:)`, split out so it can be driven
     /// without touching the real clipboard. False means "paste normally".
     func insertPastedListText(_ pasted: String) -> Bool {
-        guard !isCodeMode else { return false }
+        guard !isSelectionInCode else { return false }
         let range = clamped(selectedRange())
         let ns = string as NSString
         let lineStart = ns.lineRange(for: NSRange(location: range.location, length: 0)).location
@@ -444,7 +447,8 @@ extension ChecklistTextView {
         while lineEnd < ns.length, ns.character(at: lineEnd) != 0x0A { lineEnd += 1 }
         let line = ns.substring(with: NSRange(location: lineStart, length: lineEnd - lineStart))
 
-        if !isCodeMode, let body = Self.listItemBody(of: line) {
+        let isInCode = isCodeMode || isInFence(NSRange(location: location, length: 0))
+        if !isInCode, let body = Self.listItemBody(of: line) {
             if body.trimmingCharacters(in: .whitespaces).isEmpty {
                 let separator = line.hasSuffix(" ") || line.hasSuffix("\t") ? "" : " "
                 return (lineEnd, separator + markdown)
@@ -453,10 +457,10 @@ extension ChecklistTextView {
                 return (lineEnd, next + markdown)
             }
         }
-        if isListMode, lineStart > 0, line.trimmingCharacters(in: .whitespaces).isEmpty {
+        if !isInCode, isListMode, lineStart > 0, line.trimmingCharacters(in: .whitespaces).isEmpty {
             return (lineStart, Checklist.emptyItem(indent: Checklist.leadingWhitespace(of: line)) + markdown)
         }
-        if isListMode {
+        if !isInCode, isListMode {
             return (lineEnd, "\n" + Checklist.emptyItem(indent: lineStart > 0 ? Checklist.leadingWhitespace(of: line) : "") + markdown)
         }
 

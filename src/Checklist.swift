@@ -168,7 +168,10 @@ enum Checklist {
     /// Mixed selections resolve predictably: if anything in the selection is not
     /// yet a checklist item, everything becomes one; otherwise, if anything is
     /// unchecked, everything gets checked; otherwise everything gets unchecked.
-    static func toggled(block: String) -> String {
+    ///
+    /// `skipping` holds the indices of lines to leave exactly as they are: the
+    /// ones inside a fenced code block, which the block alone cannot show.
+    static func toggled(block: String, skipping: Set<Int> = []) -> String {
         let hadTrailingNewline = block.hasSuffix("\n")
         var lines = block.components(separatedBy: "\n")
         if hadTrailingNewline { lines.removeLast() }
@@ -181,18 +184,18 @@ enum Checklist {
         // too: they carry their own structure and never grow a checkbox.
         // Ordered-list lines (`1.`) skip for the same reason —
         // wrapping them as `- [ ] 1. eggs` would nest one list inside another.
-        func isStructural(_ line: String) -> Bool {
-            Heading.parse(line) != nil || OrderedList.item(in: line) != nil
+        func isStructural(_ index: Int) -> Bool {
+            skipping.contains(index) || Heading.parse(lines[index]) != nil || OrderedList.item(in: lines[index]) != nil
         }
         var targets = lines.indices.filter {
-            if isStructural(lines[$0]) { return false }
+            if isStructural($0) { return false }
             return parsed[$0] != nil || !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty
         }
         // Unless everything is blank, in which case the user is starting a list.
         if targets.isEmpty {
             // A selection of nothing but headings or ordered items is not
             // asking to become checkboxes.
-            guard !lines.contains(where: isStructural) else { return block }
+            guard !lines.indices.contains(where: isStructural) else { return block }
             targets = Array(lines.indices)
         }
 
@@ -242,11 +245,13 @@ enum Checklist {
     /// come back alone — blanks stay paragraph breaks. Headings stay headings:
     /// `- [ ] # Foo` would demote structure into item text. Ordered-list
     /// lines stay ordered for the same reason: `1.` already carries structure.
+    /// A line that opens or closes a code block would stop doing so.
     static func itemized(line: String) -> String {
         guard !line.trimmingCharacters(in: .whitespaces).isEmpty,
               item(in: line) == nil,
               Heading.parse(line) == nil,
-              OrderedList.item(in: line) == nil
+              OrderedList.item(in: line) == nil,
+              !CodeFence.isDelimiter(line)
         else { return line }
         let indent = leadingWhitespace(of: line)
         return render(indent: indent, isChecked: false, body: String(line.dropFirst(indent.count)))
@@ -257,12 +262,15 @@ enum Checklist {
     static func convertedToList(_ text: String, keyword: String) -> String {
         guard isListMode(text, keyword: keyword) else { return text }
 
-        var lines = text.components(separatedBy: "\n")
         // Line 0 holds the keyword itself and stays untouched.
-        for index in lines.indices.dropFirst() {
-            lines[index] = itemized(line: lines[index])
-        }
-        return lines.joined(separator: "\n")
+        let lines = text.components(separatedBy: "\n")
+        return ([lines[0]] + itemized(lines, from: text).dropFirst()).joined(separator: "\n")
+    }
+
+    /// Every line of `text` made list-shaped, except code between fences.
+    private static func itemized(_ lines: [String], from text: String) -> [String] {
+        let isFenced = CodeFence.fencedLines(in: text)
+        return lines.enumerated().map { isFenced.contains($0) ? $1 : itemized(line: $1) }
     }
 
     /// What a paste of `block` into the note `target` should become, or nil
@@ -278,13 +286,13 @@ enum Checklist {
     /// instead of opening a second item on it.
     static func pastedAsListItems(_ block: String, into target: String, keyword: String, linePrefix: String = "") -> String? {
         guard block.contains("\n"), isListMode(target, keyword: keyword) else { return nil }
-        var lines = block.components(separatedBy: "\n")
+        let lines = block.components(separatedBy: "\n")
+        let items = itemized(lines, from: block)
         guard !linePrefix.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return lines.map { itemized(line: $0) }.joined(separator: "\n")
+            return items.joined(separator: "\n")
         }
-        let first = lines.removeFirst()
-        let head = item(in: first)?.body ?? first.trimmingCharacters(in: .whitespaces)
-        return ([head] + lines.map { itemized(line: $0) }).joined(separator: "\n")
+        let head = item(in: lines[0])?.body ?? lines[0].trimmingCharacters(in: .whitespaces)
+        return ([head] + items.dropFirst()).joined(separator: "\n")
     }
 
     /// The text a fresh, empty item is made of.
@@ -310,12 +318,12 @@ enum Checklist {
 
     /// Returns nil when no line in the block is a checklist item, so Tab keeps
     /// its ordinary meaning outside a list.
-    static func indented(block: String, by levels: Int) -> String? {
+    static func indented(block: String, by levels: Int, skipping: Set<Int> = []) -> String? {
         let hadTrailingNewline = block.hasSuffix("\n")
         var lines = block.components(separatedBy: "\n")
         if hadTrailingNewline { lines.removeLast() }
 
-        let parsed = lines.map { item(in: $0) }
+        let parsed = lines.enumerated().map { skipping.contains($0) ? nil : item(in: $1) }
         guard parsed.contains(where: { $0 != nil }) else { return nil }
 
         var changed = false

@@ -32,11 +32,12 @@ extension ChecklistTextView {
         // initializer is overridden. Wiring it lazily here, idempotently,
         // sidesteps that entirely.
         if layoutManager?.delegate !== self { layoutManager?.delegate = self }
-        guard let textStorage, !isCodeMode else { linkMatches = []; return }
+        guard !isCodeMode else { linkMatches = []; return }
+        let text = parsedText as String
         if let editedRange {
-            linkMatches = LinkShrink.updating(linkMatches, in: textStorage.string, editedRange: editedRange, delta: delta)
+            linkMatches = LinkShrink.updating(linkMatches, in: text, editedRange: editedRange, delta: delta)
         } else {
-            linkMatches = LinkShrink.matches(in: textStorage.string)
+            linkMatches = LinkShrink.matches(in: text)
         }
     }
 
@@ -129,7 +130,7 @@ extension ChecklistTextView {
             guard glyphRect.contains(inContainer) else { return nil }
             index = layoutManager.characterIndexForGlyph(at: glyph)
         }
-        return LinkShrink.link(containing: index, in: string)?.url
+        return LinkShrink.link(containing: index, in: parsedText as String)?.url
     }
 
     /// Whether the pointer should be the pointing hand: Cmd held over a link

@@ -89,7 +89,7 @@ extension ChecklistTextView {
 
         let index = characterIndexForInsertion(at: point)
         let lineRange = contentRange(forLineAt: index)
-        let line = (string as NSString).substring(with: lineRange)
+        let line = parsedText.substring(with: lineRange)
 
         guard let item = Checklist.item(in: line) else { return false }
 

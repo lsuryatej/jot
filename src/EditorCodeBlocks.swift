@@ -1,6 +1,7 @@
 import AppKit
 
-/// The whole-note `code` keyword, as the editor acts on it.
+/// The whole-note `code` keyword, as the editor acts on it. Code between
+/// fences is in EditorFences.swift.
 extension ChecklistTextView {
     var isCodeMode: Bool {
         CodeBlock.isCodeMode(string, keyword: codeKeyword)

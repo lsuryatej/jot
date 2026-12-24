@@ -269,8 +269,8 @@ extension ChecklistTextView {
     /// of blank space under the image and was never what anyone meant.
     override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
         let proposed = super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
-        guard granularity == .selectByWord, let textStorage else { return proposed }
-        let ns = textStorage.string as NSString
+        guard granularity == .selectByWord else { return proposed }
+        let ns = parsedText
         guard proposedCharRange.location <= ns.length else { return proposed }
         let lineRange = ns.lineRange(for: NSRange(location: proposedCharRange.location, length: 0))
         for reference in Attachments.references(in: ns.substring(with: lineRange)) {

@@ -87,7 +87,7 @@ extension ChecklistTextView {
     /// The marker's own glyphs plus a few points either side, on its line.
     func listMarkerHit(at point: NSPoint) -> ListMarkerHit? {
         guard !isCodeMode, let layoutManager, let textContainer else { return nil }
-        let ns = string as NSString
+        let ns = parsedText
         guard ns.length > 0 else { return nil }
         let lineRange = contentRange(forLineAt: characterIndexForInsertion(at: point))
         let line = ns.substring(with: lineRange)

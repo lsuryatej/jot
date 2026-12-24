@@ -18,7 +18,9 @@ import Foundation
 ///   - when every sibling is an ordered item numbered in sequence, the
 ///     siblings are renumbered from the first one's value after the move.
 ///     A list typed out of sequence (`1. 1. 1.`) keeps exactly what was typed;
-///   - a selection moves every sibling it touches, as one block.
+///   - a selection moves every sibling it touches, as one block;
+///   - nothing inside a fenced code block is an item, and a block indented
+///     under an item moves with it whole, blank lines included.
 enum ListMove {
 
     enum Direction: Equatable {
@@ -147,8 +149,18 @@ enum ListMove {
             text = string as NSString
             var lines: [Line] = []
             var start = 0
+            let fences = CodeFence.fences(in: text)
             for piece in string.components(separatedBy: "\n") {
                 let length = (piece as NSString).length
+                if let fence = fences.first(where: { $0.touches(start) }) {
+                    // The whole block sits at its opening line's indent, however
+                    // the code inside is indented.
+                    let indent = start == fence.range.location
+                        ? Self.indentWidth(of: piece) : lines.last?.indent ?? 0
+                    lines.append(Line(text: piece, start: start, indent: indent, isBlank: false, isItem: false, ordered: nil))
+                    start += length + 1
+                    continue
+                }
                 let isBlank = piece.trimmingCharacters(in: .whitespaces).isEmpty
                 let ordered = OrderedList.item(in: piece)
                 let isItem = !isBlank && (Checklist.item(in: piece) != nil

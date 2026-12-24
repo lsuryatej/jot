@@ -13,7 +13,7 @@ enum EditorCommand: String {
 ///
 /// The main menu isn't shown in Floating, Dropdown and Screen Edge modes, so
 /// without these the commands it holds would have no mouse route at all
-/// there. Kept out of PlainTextEditor.swift: `ChecklistTextView.menu(for:)`
+/// there. Kept out of the text view: `ChecklistTextView.menu(for:)`
 /// only hands its menu here.
 ///
 /// Context-menu rules from the HIG: no shortcuts shown (they belong to the
@@ -37,7 +37,7 @@ final class EditorContextMenu: NSObject {
         var formatting: [NSMenuItem] = []
         // Markers are literal inside a code block, as the main menu says by
         // disabling these; a context menu says it by leaving them out.
-        if !view.isCodeMode {
+        if !view.isSelectionInCode {
             for (title, action) in [
                 ("Bold", #selector(ChecklistTextView.toggleBold(_:))),
                 ("Italic", #selector(ChecklistTextView.toggleItalic(_:))),

@@ -124,6 +124,13 @@ an operator again, `# ` is a comment, and Tab inserts a tab. **Cmd+C** with
 nothing selected copies the whole block, keyword line excluded, so you can
 put the caret anywhere in it and paste the code straight out.
 
+**Code blocks.** Put code between two lines of three backticks (or `~~~`),
+anywhere in a note. It turns monospaced, nothing in it is read as Markdown,
+math or a list, and Tab types a tab. Name a language after the first
+backticks (`swift`, `js`, `python`, `json`, `html`, `css`, `sh`, `sql`, `go`,
+`rust`, `c`, `java`, `kotlin`, `ruby`, `yaml`) to colour its keywords, strings,
+numbers and comments. Until the closing line is there, it is ordinary text.
+
 **Keywords.** `list`, `code`, `timer`, `pomodoro`, and `remind` are all
 configurable in Settings → Notes & Timers. `list` and `code` only count when
 they are the whole first line, so "listen to the podcast" stays an ordinary

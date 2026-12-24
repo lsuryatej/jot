@@ -10,6 +10,7 @@ extension ChecklistTextView: NSTextStorageDelegate {
         range editedRange: NSRange,
         changeInLength delta: Int
     ) {
+        if editedMask.contains(.editedCharacters) { fenceCache = nil }
         guard !isStyling, editedMask.contains(.editedCharacters) else { return }
         let codeModeChanged = codeModeDidChange()
         applyListModeIfNeeded()
@@ -18,7 +19,9 @@ extension ChecklistTextView: NSTextStorageDelegate {
         // the first line when it is styled as a title, and any LATER line
         // whose math status flipped (a variable defined or removed here can
         // turn a later `2*3*4` from emphasis into math, and back). Nothing
-        // looks upward, so earlier lines never need it.
+        // looks upward, so earlier lines never need it. A fence is the same:
+        // closing one turns the lines above into code, so those blocks are
+        // added, and so are the lines a changed comment or string runs into.
         //
         // This used to restyle from the edit to the end of the note on every
         // keystroke. Rewriting attributes invalidates glyphs and layout, so
@@ -27,18 +30,24 @@ extension ChecklistTextView: NSTextStorageDelegate {
         let ns = textStorage.string as NSString
         mathCache = nil
         // Code notes have no math, so they don't pay for evaluating it.
-        let newMath = isCodeMode ? [] : documentMath(ns)
+        let newMath = isCodeMode ? [] : documentMath(parsedText)
+        let blocks = fenceMap.blocks
+        let fenceChange = Self.fenceChange(
+            editedRange: editedRange, delta: delta, length: ns.length, from: lastFencedBlocks, to: blocks
+        )
+        lastFencedBlocks = blocks
         let target: NSRange?
         if codeModeChanged {
             target = nil
         } else {
-            target = Self.restyleRange(
+            let lines = Self.restyleRange(
                 in: ns,
                 editedRange: editedRange,
                 oldMathLines: lastMathLines,
                 newMathLines: newMath.map { $0 != nil },
                 includeFirstLine: stylesFirstLineAsTitle
             )
+            target = [fenceChange.blocks, fenceChange.lines].compactMap { $0 }.reduce(lines, NSUnionRange)
         }
         lastMathLines = newMath.map { $0 != nil }
         applyChecklistStyling(in: target)
@@ -47,7 +56,11 @@ extension ChecklistTextView: NSTextStorageDelegate {
         if codeModeChanged {
             recomputeLinkMatches()
         } else {
-            recomputeLinkMatches(editedRange: editedRange, delta: delta)
+            // Links inside a block that opened or closed come or go with it.
+            recomputeLinkMatches(
+                editedRange: fenceChange.blocks.map { NSUnionRange($0, editedRange) } ?? editedRange,
+                delta: delta
+            )
         }
         // Deferred like `applyListModeIfNeeded`: folding forces glyph
         // generation, and the text storage is still inside its own
@@ -73,7 +86,13 @@ extension ChecklistTextView: NSTextStorageDelegate {
         let length = ns.length
         let start = min(editedRange.location, length)
         let clampedEdit = NSRange(location: start, length: min(editedRange.length, length - start))
-        let edited = ns.lineRange(for: clampedEdit)
+        var edited = ns.lineRange(for: clampedEdit)
+        // An edit ending in a line break pushed what follows onto a line of
+        // its own: Return in the middle of a heading leaves half of it below.
+        let editEnd = NSMaxRange(clampedEdit)
+        if clampedEdit.length > 0, editEnd < length, CodeFence.isLineBreak(ns.character(at: editEnd - 1)) {
+            edited = NSUnionRange(edited, ns.lineRange(for: NSRange(location: editEnd, length: 0)))
+        }
         var result = edited
         if includeFirstLine {
             result = NSUnionRange(result, ns.lineRange(for: NSRange(location: 0, length: 0)))
@@ -89,11 +108,11 @@ extension ChecklistTextView: NSTextStorageDelegate {
             // fall back to the old behaviour, edit to end.
             return NSUnionRange(result, NSRange(location: edited.location, length: length - edited.location))
         }
-        let editEnd = NSMaxRange(edited)
+        let editedEnd = NSMaxRange(edited)
         var k = 1
         while k <= lineRanges.count, k <= oldMathLines.count {
             let line = lineRanges[lineRanges.count - k]
-            if line.location < editEnd { break }
+            if line.location < editedEnd { break }
             if oldMathLines[oldMathLines.count - k] != newMathLines[newMathLines.count - k] {
                 result = NSUnionRange(result, line)
             }
@@ -121,7 +140,9 @@ extension ChecklistTextView: NSTextStorageDelegate {
             isStyling = false
         }
 
-        let ns = textStorage.string as NSString
+        // Fenced code is blank in this copy, so everything below that reads
+        // the text leaves it alone; `styleFences` is what paints it.
+        let ns = parsedText
         let whole = NSRange(location: 0, length: ns.length)
         let target = ns.length == 0 ? whole : ns.lineRange(for: clamped(range ?? whole))
         // Font fallback (issue #19). Setting `.font` below puts every
@@ -181,7 +202,7 @@ extension ChecklistTextView: NSTextStorageDelegate {
             // treatment on top would flatten the distinction the user just
             // wrote. The heading text still serves as the title everywhere
             // one is shown (see `Note.title`).
-            if Heading.parse(firstLineText) == nil {
+            if Heading.parse(firstLineText) == nil, !isInFence(NSRange(location: 0, length: 0)) {
                 let titleRange = NSIntersectionRange(firstLine, target)
                 if titleRange.length > 0 {
                     textStorage.addAttribute(
@@ -192,6 +213,8 @@ extension ChecklistTextView: NSTextStorageDelegate {
                 }
             }
         }
+
+        styleFences(in: target, of: textStorage)
 
         // Over the whole note, like the heading markers below: glyph
         // generation asks about any character, not only the edited ones.

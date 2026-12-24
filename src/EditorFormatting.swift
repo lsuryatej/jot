@@ -7,7 +7,7 @@ extension ChecklistTextView {
     @objc func toggleChecklist(_ sender: Any?) {
         // Markers mean nothing inside a code block, so the command that writes
         // them does nothing there rather than leaving inert `- [ ]` in the code.
-        guard !isCodeMode else { return }
+        guard !isSelectionInCode else { return }
         let ns = string as NSString
         let selection = selectedRange()
         let lineRange = ns.length == 0
@@ -15,7 +15,7 @@ extension ChecklistTextView {
             : ns.lineRange(for: selection)
 
         let block = ns.substring(with: lineRange)
-        let updated = Checklist.toggled(block: block)
+        let updated = Checklist.toggled(block: block, skipping: fencedLines(in: lineRange))
         guard updated != block else { return }
 
         let delta = (updated as NSString).length - (block as NSString).length
@@ -34,7 +34,7 @@ extension ChecklistTextView {
     /// With nothing selected, drops an empty `====` pair and lands the caret
     /// between the two marker pairs, ready to type straight into it.
     @objc func toggleHighlight(_ sender: Any?) {
-        guard !isCodeMode else { return }
+        guard !isSelectionInCode else { return }
         let selection = selectedRange()
         let ns = string as NSString
 
@@ -49,7 +49,7 @@ extension ChecklistTextView {
         // note's actual highlight spans instead handles that shape (and a
         // bare caret sitting anywhere inside one, no selection needed) the
         // same way.
-        if let existing = Highlight.matches(in: ns).first(where: {
+        if let existing = Highlight.matches(in: parsedText).first(where: {
             selection.location >= $0.range.location && NSMaxRange(selection) <= NSMaxRange($0.range)
         }) {
             let content = ns.substring(with: existing.contentRange)

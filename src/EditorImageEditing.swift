@@ -27,8 +27,7 @@ extension ChecklistTextView {
     /// cannot see. A reference whose file does not load shows its markdown
     /// and stays ordinary text, so it can be fixed.
     func loadedImageReferences(touching range: NSRange) -> [LoadedImageReference] {
-        guard let textStorage else { return [] }
-        let ns = textStorage.string as NSString
+        let ns = parsedText
         guard ns.length > 0 else { return [] }
         let lines = ns.lineRange(for: clamped(range))
         var loaded: [LoadedImageReference] = []
