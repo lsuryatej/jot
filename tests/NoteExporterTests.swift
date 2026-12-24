@@ -31,6 +31,14 @@ func runNoteExporterTests() {
               "a-b-c-d-e-f-g-h-i-j.md", "illegal characters become dashes")
         equal(NoteExporter.fileName(for: Note(text: "  spaced \t\u{7}  out  "), taken: none),
               "spaced out.md", "whitespace and control characters collapse")
+        for (title, name) in [
+            ("Call about **the card**, ref ==4471==", "Call about the card, ref 4471.md"),
+            ("***both*** and *one* and `ls -l`", "both and one and ls -l.md"),
+            ("==**nested**== words", "nested words.md"),
+            ("2*3*4 budget", "2-3-4 budget.md"), ("a == b == c", "a == b == c.md"), ("**", "--.md"),
+        ] {
+            equal(NoteExporter.fileName(for: Note(text: title), taken: none), name, "markers stay out of the name: \(title)")
+        }
         equal(NoteExporter.fileName(for: Note(text: "..hidden"), taken: none),
               "hidden.md", "leading dots are trimmed so the file is not hidden")
         equal(NoteExporter.fileName(for: Note(text: "..."), taken: none),

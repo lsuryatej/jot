@@ -48,8 +48,7 @@ struct CommandPaletteView: View {
     /// the desktop behind would make a list hard to read.
     private var surface: Color {
         if let paper = settings.effectivePaperColor { return Color(nsColor: paper) }
-        let isSolid = settings.increasesContrast || settings.reducesTransparency
-        return Color(nsColor: .windowBackgroundColor).opacity(isSolid ? 1 : 0.98)
+        return Color(nsColor: .windowBackgroundColor)
     }
 
     private var text: Color { Color(nsColor: settings.effectiveInk.text) }

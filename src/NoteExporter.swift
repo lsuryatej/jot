@@ -56,6 +56,21 @@ enum NoteExporter {
         return candidate
     }
 
+    /// Bold, italic, code and highlight markers are for reading inside a note;
+    /// in a file name `**the card**` would come out as `--the card--`. Only
+    /// where they wrap whole words, so `2*3*4` is left as it is.
+    private static func withoutMarkers(_ title: String) -> String {
+        // A name is far shorter than this, and a title can be a pasted page.
+        var title = String(title.prefix(400))
+        for (marker, own) in [(#"\*{1,3}"#, "*"), ("==", "="), ("`", "`")] {
+            title = title.replacingOccurrences(
+                of: #"(?<![\w\#(own)])(\#(marker))(?=\S)(.+?)(?<=\S)\1(?![\w\#(own)])"#, with: "$2",
+                options: .regularExpression
+            )
+        }
+        return title
+    }
+
     /// `Note.title`, but read past inline images: a note that starts with a
     /// pasted screenshot used to export as `![320](Attachments-<uuid>.png).md`.
     /// Image markdown is removed line by line before the title is taken, so
@@ -75,7 +90,7 @@ enum NoteExporter {
                 }
             }
             let title = Note(text: words)
-            if !title.isBlank { return title.title }
+            if !title.isBlank { return withoutMarkers(title.title) }
         }
         return hasImage ? "Image" : fallbackName
     }

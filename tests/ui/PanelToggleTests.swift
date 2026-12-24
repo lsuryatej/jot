@@ -83,3 +83,23 @@ func runPanelToggleTests() {
         }
     }
 }
+
+/// The banner's text wraps, and what it needs at its narrowest is a very tall
+/// column. Left in the window's own layout, that is the height it grew to.
+func runStorageBannerTests() {
+    MainActor.assumeIsolated {
+        suite("storage banner: says what is wrong without resizing the window") {
+            let (panel, fixtures) = makeHostedPanel()
+            defer { panel.orderOut(nil) }
+            panel.orderFront(nil)
+            pump(0.2)
+            let before = panel.frame.size
+            fixtures.notes.storageProblem = .folderUnavailable("/Volumes/A Disk With a Long Name/Notes")
+            pump(0.3)
+            equal(panel.frame.size, before, "the same size with the banner up")
+            fixtures.notes.reminderConfirmation = String(repeating: "a sentence that has to wrap ", count: 5)
+            pump(0.3)
+            equal(panel.frame.size, before, "and with a long message")
+        }
+    }
+}

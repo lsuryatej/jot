@@ -31,6 +31,7 @@ runUndoAcrossNoteSwitchTests()
 runImageResizeTests()
 runPanelToggleTests()
 runPanelCancelTests()
+runStorageBannerTests()
 runSelectionRectTests()
 runMouseNavigationTests()
 

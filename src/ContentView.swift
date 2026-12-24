@@ -80,9 +80,10 @@ struct ContentView: View {
                 CommandPaletteView(model: palette, settings: settings) { self.palette = nil }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-
-            storageBanner
         }
+        // Over the note, not beside it in the stack: wrapping text there is
+        // measured at its narrowest too, and the window grew to fit that.
+        .overlay(alignment: .bottom) { storageBanner }
         .background(backdrop)
         .overlay(litEdge)
         .onReceive(NotificationCenter.default.publisher(for: .jotRequestGlobalSearch)) { note in
@@ -625,7 +626,6 @@ struct ContentView: View {
             .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
             .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .transition(.opacity)
         }
     }
