@@ -30,6 +30,9 @@ OUT="$(mktemp -d)/NotesManagerTests"
 FILES=(
     src/Note.swift
     src/NoteContext.swift
+    src/ContextNotes.swift
+    src/ContextReader.swift
+    src/TiedNotes.swift
     src/NoteViewState.swift
     src/NoteFont.swift
     src/Headings.swift
@@ -133,6 +136,7 @@ FILES=(
     tests/BackupRestoreTests.swift
     tests/WhatsNewTests.swift
     tests/ReviewFixTests.swift
+    tests/ContextNotesTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
