@@ -163,7 +163,9 @@ struct Emphasis: Equatable {
             // Otherwise write the whole thing out again, the way a selection
             // of the span's text would, and keep the caret where it was: just
             // before the same visible character, or after the last one.
-            let next = (max(caret, span.contentRange.location)..<NSMaxRange(span.contentRange)).first {
+            // The caret can sit between the closing asterisks, past the content.
+            let contentEnd = NSMaxRange(span.contentRange)
+            let next = (min(max(caret, span.contentRange.location), contentEnd)..<contentEnd).first {
                 !line.isMarker[$0 - lineRange.location]
             }
             if let next {
