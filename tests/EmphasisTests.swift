@@ -99,15 +99,54 @@ func runEmphasisTests() {
         equal(source.substring(with: matches[0].contentRange), "b", "and it is the right code span")
     }
 
-    // Nesting is not attempted: the outer pair wins and the inner asterisks
-    // stay on screen as literal characters.
-    suite("nesting yields the outer span only") {
-        let source = "**bold with *italic* inside**" as NSString
-        let matches = Emphasis.matches(in: source)
-        equal(matches.count, 1, "one span, not two")
-        equal(matches[0].kind, Emphasis.Kind.strong, "the outer pair is the one that parses")
-        equal(source.substring(with: matches[0].contentRange), "bold with *italic* inside",
-              "the inner markers are part of the content and stay visible")
+    // MARK: - Nesting (issue #25)
+
+    func spans(_ source: String) -> [(Emphasis.Kind, String)] {
+        Emphasis.matches(in: source as NSString).map { ($0.kind, (source as NSString).substring(with: $0.contentRange)) }
+    }
+    func kinds(_ source: String) -> [Emphasis.Kind] { spans(source).map { $0.0 } }
+    func contents(_ source: String) -> [String] { spans(source).map { $0.1 } }
+
+    suite("italic nests inside bold") {
+        let source = "**bold with *italic* inside**"
+        equal(kinds(source), [.strong, .emphasis], "two spans, the outer one first")
+        equal(contents(source), ["bold with *italic* inside", "italic"], "the inner span sits in the outer one's content")
+        let markers = Emphasis.matches(in: source as NSString).flatMap { $0.markerRanges }
+        equal(markers.count, 4, "all four markers fold, none stay on screen")
+    }
+
+    suite("bold nests inside italic") {
+        let source = "*lean with **bold** inside*"
+        equal(kinds(source), [.emphasis, .strong], "two spans")
+        equal(contents(source), ["lean with **bold** inside", "bold"], "bold inside the italic")
+    }
+
+    suite("three asterisks a side is bold and italic at once") {
+        let source = "a ***both*** b"
+        equal(kinds(source), [.emphasis, .strong], "italic outside, bold inside, as every markdown renderer reads it")
+        equal(contents(source), ["**both**", "both"], "the bold span holds the word")
+        equal(Emphasis.matches(in: source as NSString).flatMap { $0.markerRanges },
+              [NSRange(location: 2, length: 1), NSRange(location: 11, length: 1),
+               NSRange(location: 3, length: 2), NSRange(location: 9, length: 2)],
+              "all six asterisks are markers")
+    }
+
+    suite("italic ending where bold ends") {
+        let source = "**quick *brown***"
+        equal(kinds(source), [.strong, .emphasis], "the shared `***` closes both")
+        equal(contents(source), ["quick *brown*", "brown"], "brown is bold and italic, quick only bold")
+    }
+
+    suite("bold ending where italic ends") {
+        let source = "*quick **brown***"
+        equal(kinds(source), [.emphasis, .strong], "the shared `***` closes both")
+        equal(contents(source), ["quick **brown**", "brown"], "the other way round")
+    }
+
+    suite("a stray marker inside a span is still literal") {
+        equal(contents("**a * b**"), ["a * b"], "a spaced asterisk inside bold pairs with nothing")
+        check(Emphasis.matches(in: "***" as NSString).isEmpty, "three asterisks alone are nothing")
+        check(Emphasis.matches(in: "** * **" as NSString).isEmpty, "spaced runs are nothing")
     }
 
     suite("a highlight is not emphasis") {
@@ -152,6 +191,26 @@ func runEmphasisTests() {
         equal(matches.count, 1, "one span")
         equal(source.substring(with: matches[0].contentRange), "two words",
               "only the characters touching the markers have to be non-whitespace")
+    }
+
+    suite("Cmd+B and Cmd+I anywhere in stacked markers never crash or lose text") {
+        // `****word****` with the caret between the last two asterisks crashed.
+        for source in ["****word****", "# ****a*b c**", "**a*b cb c****", "**b c`***b c**a", "***a***", "a***bc****"] {
+            let text = source as NSString
+            let letters = source.filter { $0 != "*" }
+            for kind in [Emphasis.Kind.strong, .emphasis] {
+                for start in 0...text.length {
+                    for end in start...text.length {
+                        guard let edit = Emphasis.toggle(kind, in: text, selection: NSRange(location: start, length: end - start)) else { continue }
+                        let result = text.replacingCharacters(in: edit.range, with: edit.replacement)
+                        if result.filter({ $0 != "*" }) != letters || NSMaxRange(edit.selection) > (result as NSString).length {
+                            check(false, "\(source) \(kind) \(start)..<\(end) gave \(result)")
+                        }
+                    }
+                }
+            }
+        }
+        check(true, "every caret and selection tried")
     }
 
     // MARK: - Math lines

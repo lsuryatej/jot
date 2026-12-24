@@ -31,25 +31,30 @@ enum LinkShrink {
         var results: [LinkMatch] = []
         let scan = range ?? NSRange(location: 0, length: ns.length)
 
-        detector.enumerateMatches(in: text, range: scan) { result, _, _ in
-            guard let result, let url = result.url, var host = url.host, !host.isEmpty else { return }
-            if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        // One line at a time: given several garbled lines in one call,
+        // NSDataDetector sometimes misses a link it finds in the line alone,
+        // and a reopened note must fold the same links as one being typed in.
+        ns.enumerateSubstrings(in: scan, options: [.byLines, .substringNotRequired]) { _, _, line, _ in
+            detector.enumerateMatches(in: text, range: line) { result, _, _ in
+                guard let result, let url = result.url, var host = url.host, !host.isEmpty else { return }
+                if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
 
-            // NSDataDetector keeps a trailing "?" that almost always ends the
-            // sentence ("did you see example.com/x?"); a real query has text after it.
-            var range = result.range
-            while range.length > 0, ns.character(at: NSMaxRange(range) - 1) == 63 { range.length -= 1 }
+                // NSDataDetector keeps a trailing "?" that almost always ends the
+                // sentence ("did you see example.com/x?"); a real query has text after it.
+                var range = result.range
+                while range.length > 0, ns.character(at: NSMaxRange(range) - 1) == 63 { range.length -= 1 }
 
-            let full = ns.substring(with: range)
-            guard let hostRange = full.range(of: host, options: .caseInsensitive) else { return }
-            let hostNSRange = NSRange(hostRange, in: full)
-            let displayRange = NSRange(
-                location: range.location + hostNSRange.location,
-                length: hostNSRange.length
-            )
+                let full = ns.substring(with: range)
+                guard let hostRange = full.range(of: host, options: .caseInsensitive) else { return }
+                let hostNSRange = NSRange(hostRange, in: full)
+                let displayRange = NSRange(
+                    location: range.location + hostNSRange.location,
+                    length: hostNSRange.length
+                )
 
-            guard range.length - displayRange.length >= minimumHiddenLength else { return }
-            results.append(LinkMatch(range: range, displayRange: displayRange))
+                guard range.length - displayRange.length >= minimumHiddenLength else { return }
+                results.append(LinkMatch(range: range, displayRange: displayRange))
+            }
         }
 
         return results

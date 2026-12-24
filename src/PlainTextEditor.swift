@@ -3675,7 +3675,19 @@ final class ChecklistTextView: NSTextView, NSTextStorageDelegate, NSLayoutManage
         // title-sized. Whatever painted that font has to have painted it first.
         let emphases = Emphasis.matches(in: ns, math: documentMath(ns))
         var boldLines: [NSRange] = []
+        // Bold inside bold (`****word****`) is still just bold: a second pass
+        // would step the weight up again. Spans come sorted by position, so
+        // an outer one is always seen before anything nested in it. A bold
+        // heading is not a span, so bold inside one still gains weight.
+        var outerBold = NSRange(location: NSNotFound, length: 0)
         for emphasis in emphases {
+            if emphasis.kind == .strong {
+                if outerBold.location != NSNotFound,
+                   NSIntersectionRange(emphasis.contentRange, outerBold) == emphasis.contentRange {
+                    continue
+                }
+                outerBold = emphasis.contentRange
+            }
             let content = NSIntersectionRange(emphasis.contentRange, target)
             guard content.length > 0 else { continue }
             if emphasis.kind == .strong {
