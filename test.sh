@@ -114,6 +114,7 @@ FILES=(
     src/CommandPalette.swift
     src/CommandPaletteCatalogue.swift
     src/CommandPaletteView.swift
+    src/NoteMenus.swift
     src/MenuCommands.swift
     src/NotesFolderPanel.swift
     tests/NotesManagerTests.swift
@@ -178,6 +179,7 @@ FILES=(
     tests/ReviewFixTests.swift
     tests/ContextNotesTests.swift
     tests/CommandPaletteTests.swift
+    tests/NoteMenusTests.swift
     tests/NoteLibraryTests.swift
     tests/NoteStorageTests.swift
     tests/FakeNotes.swift

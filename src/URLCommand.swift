@@ -19,6 +19,9 @@ enum URLCommand: Equatable {
     case append(text: String)
     /// `jot://show`. Brings the panel up without toggling it away.
     case show
+    /// `jot://today?text=…`. Opens the note for today, making it if there is
+    /// none, and adds any text to its end.
+    case today(text: String?)
     /// `jot://toggle`. Same as the global hotkey.
     case toggle
     /// `jot://search?q=…`. Opens global search prefilled with the query.
@@ -86,6 +89,9 @@ extension URLCommand {
         case "new":
             let text = params["text"]
             command = .new(text: (text?.isEmpty ?? true) ? nil : text)
+        case "today":
+            let text = params["text"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            command = .today(text: (text?.isEmpty ?? true) ? nil : params["text"])
         case "append":
             // Appending nothing (or only whitespace) would just add a stray
             // newline to the current note, so reject it as a no-op.

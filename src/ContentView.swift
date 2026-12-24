@@ -644,11 +644,14 @@ struct ContentView: View {
         if let message = notesManager.reminderConfirmation {
             Text(message)
                 .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
+                .lineLimit(4)
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(nsColor: settings.effectiveHairlineColor).opacity(settings.hairlineOpacity(settings.effectiveWantsLitEdge ? 0.18 : 0.10)), lineWidth: 1))
+                // 13 is half a single line's height: a capsule until it wraps.
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color(nsColor: settings.effectiveHairlineColor).opacity(settings.hairlineOpacity(settings.effectiveWantsLitEdge ? 0.18 : 0.10)), lineWidth: 1))
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
                 .padding(.top, settings.showsHeader ? 44 : 10)
                 .allowsHitTesting(false)
@@ -665,7 +668,10 @@ struct ContentView: View {
             withAnimation(.easeIn(duration: 0.3)) { notesManager.reminderConfirmation = nil }
         }
         reminderToastDismiss = dismiss
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: dismiss)
+        // A sentence about why a note isn't syncing takes longer to read than
+        // "Note copied".
+        let length = Double(notesManager.reminderConfirmation?.count ?? 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(2.5, min(8, length / 15)), execute: dismiss)
     }
 
     // MARK: - Share

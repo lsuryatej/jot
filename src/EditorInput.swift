@@ -135,6 +135,14 @@ extension ChecklistTextView {
             toggleItalic(nil)
             return true
         }
+        // Cmd+1 to 9 open pinned notes. By the digit typed, not the key: the
+        // number row on a French keyboard types digits only with Shift, and
+        // without it holds Cmd+-, which is Smaller. (Shift+1 is "!" on the
+        // layouts where digits need no Shift, so nothing else is caught.)
+        if flags == [.command] || flags == [.command, .shift], let key, let number = Int(key), PinnedNotes.numbers.contains(number) {
+            NotificationCenter.default.post(name: .jotRequestPinnedNote, object: number)
+            return true
+        }
         if flags == [.command], key == "n" {
             NotificationCenter.default.post(name: .jotRequestNewNote, object: nil)
             return true

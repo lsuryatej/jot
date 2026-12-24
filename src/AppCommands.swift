@@ -82,8 +82,60 @@ extension AppDelegate {
             actions[command] = PaletteAction { [weak self] in self?.openPreferences(pane: pane) }
         }
 
+        noteMenus.addPaletteActions(to: &actions, noteID: noteID)
         integrations?.addPaletteActions(to: &actions, over: panel.contentView)
         return actions
+    }
+
+    // MARK: - Opening notes
+
+    /// File › Today's Note, and the palette's.
+    @objc func openTodaysNote(_ sender: Any?) {
+        goToNote(id: notesManager.openDailyNote())
+    }
+
+    func openPinnedNote(_ number: Int) {
+        guard let note = PinnedNotes.note(for: number, in: notesManager.notes) else {
+            notesManager.reminderConfirmation = "Nothing is pinned to ⌘\(number)"
+            return
+        }
+        goToNote(id: note.id)
+    }
+
+    /// The hotkey, and `jot://toggle`, which stands in for it. As
+    /// `toggleVisibility`, but coming from hidden it also picks the note: the
+    /// one tied to what the user is doing, else a fresh one after a while
+    /// away, else the note that was open.
+    func hotKeyPressed() {
+        guard !isInterfaceVisible else { return toggleVisibility() }
+        let hidden = hiddenSince
+        let notes = notesManager.notes
+        let shown = notesManager.currentNoteID
+        // Asked before the window shows, while the other app is still in
+        // front, and never waited for.
+        tiedNotes.noteForHotKey { [weak self] id in
+            // Typing or changing note in the moment it took settles it.
+            guard let self, self.notesManager.currentNoteID == shown, self.notesManager.notes == notes else { return }
+            if let id {
+                if id != shown || self.settings.displayMode.isEdgeDocked { self.goToNoteOnceShown(id) }
+            } else if self.notesManager.openFreshNoteIfIdle(
+                after: self.settings.freshNoteDelay, hiddenSince: hidden, tiedNoteMatched: false,
+                isEditing: (self.panel.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+            ) {
+                self.goToNoteOnceShown(self.notesManager.currentNoteID)
+            }
+        }
+        showInterface()
+    }
+
+    /// The answer can come before the window does.
+    private func goToNoteOnceShown(_ id: UUID?) {
+        guard !isInterfaceVisible else { return goToNote(id: id) }
+        if let id { notesManager.goToNote(id: id) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isInterfaceVisible else { return }
+            self.goToNote(id: id)
+        }
     }
 
     /// Opens a note wherever notes are showing, and gives it the keyboard.

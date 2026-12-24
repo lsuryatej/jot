@@ -249,6 +249,8 @@ extension CommandPalette {
     /// Menu items that have no place in the palette, with the reason.
     static let menuOnly: [String: String] = [
         "Command Palette…": "it is what is open",
+        "Pinned Notes": "a submenu: the palette lists the notes and has a command for each number",
+        "Tie Note": "a submenu: each tie in it is a command of its own",
     ]
 
     /// One sentence for each way the menus and the catalogue disagree: a menu

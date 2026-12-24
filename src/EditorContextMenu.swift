@@ -29,6 +29,9 @@ final class EditorContextMenu: NSObject {
     /// everything.
     static var isAvailable: ((EditorCommand, UUID?) -> Bool)?
 
+    /// Pinned Notes and Tie Note, for the note the menu is opened on.
+    static var extraItems: ((UUID?) -> [NSMenuItem])?
+
     static func append(to menu: NSMenu, for view: ChecklistTextView) {
         func available(_ command: EditorCommand) -> Bool {
             isAvailable?(command, view.noteID) ?? true
@@ -60,7 +63,7 @@ final class EditorContextMenu: NSObject {
             note.append(item(title, command, view))
         }
 
-        for group in [formatting, note] where !group.isEmpty {
+        for group in [formatting, extraItems?(view.noteID) ?? [], note] where !group.isEmpty {
             menu.addItem(.separator())
             group.forEach(menu.addItem)
         }

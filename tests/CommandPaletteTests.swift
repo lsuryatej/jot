@@ -364,7 +364,12 @@ private func paletteMenuSuites() {
         defer { defaults.removePersistentDomain(forName: name) }
         let integrations = AppIntegrations(
             notesManager: manager, settings: SettingsManager(defaults: defaults),
-            showInterface: {}, toggleVisibility: {}
+            showInterface: {}, toggleVisibility: {},
+            noteMenuItems: { ["Pinned Notes", "Tie Note"].map { title in
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = NSMenu(title: title)
+                return item
+            } }
         )
         let savedMenu = NSApplication.shared.mainMenu
         let main = makeTestMainMenu()

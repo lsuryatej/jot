@@ -80,6 +80,7 @@ runWhatsNewTests()
 runReviewFixTests()
 runContextNotesTests()
 runCommandPaletteTests()
+MainActor.assumeIsolated { runNoteMenusTests() }
 runNoteLibraryTests()
 runNoteStorageTests()
 runAppleNotesSyncTests()

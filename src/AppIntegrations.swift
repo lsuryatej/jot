@@ -14,6 +14,8 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
     private let settings: SettingsManager
     private let showInterface: () -> Void
     private let toggleVisibility: () -> Void
+    private let openTodaysNote: () -> Void
+    private let noteMenuItems: () -> [NSMenuItem]
 
     private let collector = ClipboardCollector(source: SystemPasteboard())
     /// The note Collect Clipboard writes into, fixed when it starts. Switching
@@ -41,12 +43,16 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
         notesManager: NotesManager,
         settings: SettingsManager,
         showInterface: @escaping () -> Void,
-        toggleVisibility: @escaping () -> Void
+        toggleVisibility: @escaping () -> Void,
+        openTodaysNote: @escaping () -> Void = {},
+        noteMenuItems: @escaping () -> [NSMenuItem] = { [] }
     ) {
         self.notesManager = notesManager
         self.settings = settings
         self.showInterface = showInterface
         self.toggleVisibility = toggleVisibility
+        self.openTodaysNote = openTodaysNote
+        self.noteMenuItems = noteMenuItems
         super.init()
     }
 
@@ -103,6 +109,8 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             // Recently Deleted.
             let insertAt = max(0, file.items.count - 1)
             var items: [NSMenuItem] = [.separator()]
+            items.append(NSMenuItem(title: "Today's Note", action: #selector(openToday(_:)), keyEquivalent: ""))
+            items += noteMenuItems() + [.separator()]
             let exportOne = NSMenuItem(title: "Export Note as Markdown…", action: #selector(exportCurrentNote(_:)), keyEquivalent: "")
             let exportAll = NSMenuItem(title: "Export All Notes as Markdown…", action: #selector(exportAllNotes(_:)), keyEquivalent: "")
             items += [exportOne, exportAll, .separator()]
@@ -130,6 +138,8 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             edit.addItem(run)
         }
     }
+
+    @objc private func openToday(_ sender: Any?) { openTodaysNote() }
 
     /// Rebuilt every time it opens, so it always reflects the trash as it is.
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -249,7 +259,8 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             item.submenu = menu
             return item
         }
-        return [
+        return [item("Today's Note", #selector(openToday(_:)))] + noteMenuItems() + [
+            .separator(),
             item(collector.isRunning ? "Stop Collecting Clipboard" : "Collect Clipboard",
                  #selector(toggleClipboardCollection(_:)), "k", [.command, .shift]),
             .separator(),
@@ -355,6 +366,13 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             showInterface()
         case .toggle:
             toggleVisibility()
+        case .today(let text):
+            // Written before it is shown: opening the note is enough to make
+            // it, and what the link carries belongs in it from the start.
+            let id = notesManager.openDailyNote()
+            if let text { notesManager.append(text, toNoteWithID: id) }
+            notesManager.flush()
+            openTodaysNote()
         case .search(let query):
             showInterface()
             DispatchQueue.main.async {
