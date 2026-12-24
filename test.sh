@@ -25,115 +25,127 @@ SWIFTC="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
 SDK="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 OUT="$(mktemp -d)/NotesManagerTests"
 
-"$SWIFTC" \
-    -sdk "$SDK" \
-    -target arm64-apple-macos14.0 \
-    src/Note.swift \
-    src/NoteViewState.swift \
-    src/NoteFont.swift \
-    src/Headings.swift \
-    src/Highlight.swift \
-    src/Emphasis.swift \
-    src/GlobalSearch.swift \
-    src/GlobalSearchView.swift \
-    src/LinkShrink.swift \
-    src/Attachments.swift \
-    src/AppleNotesSync.swift \
-    src/TextRecognition.swift \
-    src/Units.swift \
-    src/CurrencyRates.swift \
-    src/MathExpression.swift \
-    src/UpdateChecker.swift \
-    src/NoteStore.swift \
-    src/Trash.swift \
-    src/ClipboardCollector.swift \
-    src/URLCommand.swift \
-    src/NetworkDisclosure.swift \
-    src/NoteExporter.swift \
-    src/ExtensionPrelude.swift \
-    src/ExtensionHost.swift \
-    src/ReminderDirective.swift \
-    src/ReminderScheduler.swift \
-    src/NotesManager.swift \
-    src/TextStatistics.swift \
-    src/Checklist.swift \
-    src/CodeBlock.swift \
-    src/OrderedList.swift \
-    src/ListMove.swift \
-    src/KeyCombo.swift \
-    src/SettingsManager.swift \
-    src/GlassTint.swift \
-    src/ThemeNote.swift \
-    src/Celebration.swift \
-    src/Motion.swift \
-    src/EdgeReveal.swift \
-    src/PlainTextEditor.swift \
-    src/EditorAccessibility.swift \
-    src/EdgeStackView.swift \
-    src/EdgeTrigger.swift \
-    src/PreferencesView.swift \
-    src/SettingsWindow.swift \
-    src/MainMenu.swift \
-    src/UndoRouter.swift \
-    src/EditorContextMenu.swift \
-    tests/NotesManagerTests.swift \
-    tests/ReminderDirectiveTests.swift \
-    tests/ResizableCardTests.swift \
-    tests/UpdateCheckerTests.swift \
-    tests/ImageMarkdownVisibilityTests.swift \
-    tests/ImageLineLayoutTests.swift \
-    tests/GlassTintTests.swift \
-    tests/ThemeNoteTests.swift \
-    tests/CelebrationTests.swift \
-    tests/InteractionTests.swift \
-    tests/OrderedListTests.swift \
-    tests/BulletListTests.swift \
-    tests/UILayerTests.swift \
-    tests/HighlightTests.swift \
-    tests/EmphasisTests.swift \
-    tests/EmphasisWiringTests.swift \
-    tests/PerNoteFontTests.swift \
-    tests/CodeBlockTests.swift \
-    tests/CoverageGapTests.swift \
-    tests/FoldedMarkerLayoutTests.swift \
-    tests/FormattingShortcutTests.swift \
-    tests/LinkClickTests.swift \
-    tests/BoldWeightTests.swift \
-    tests/SelectionResidueTests.swift \
-    tests/HeadingBoldTests.swift \
-    tests/AppearanceContrastTests.swift \
-    tests/AccentInkTests.swift \
-    tests/MotionTests.swift \
-    tests/EdgeRevealTests.swift \
-    tests/VoiceOverTests.swift \
-    tests/ModifierMaskTests.swift \
-    tests/ListMoveTests.swift \
-    tests/NoteViewStateTests.swift \
-    tests/FontFallbackTests.swift \
-    tests/SettingsWindowLogicTests.swift \
-    tests/MainMenuTests.swift \
-    tests/DeleteNoteUndoTests.swift \
-    tests/TextSizeTests.swift \
-    tests/ContextMenuTests.swift \
-    tests/GlobalSearchKeyboardTests.swift \
-    tests/ThemeAccentTests.swift \
-    tests/CurrentLineHighlightTests.swift \
-    tests/EdgeStackTests.swift \
-    tests/EdgeTriggerTests.swift \
-    tests/TrashTests.swift \
-    tests/TrashWiringTests.swift \
-    tests/ClipboardCollectorTests.swift \
-    tests/URLCommandTests.swift \
-    tests/NoteExporterTests.swift \
-    tests/ExtensionHostTests.swift \
-    tests/MathAggregateTests.swift \
-    tests/LongNoteTests.swift \
-    tests/NetworkDisclosureTests.swift \
-    tests/BackupRestoreTests.swift \
-    tests/WhatsNewTests.swift \
-    tests/ReviewFixTests.swift \
-    src/WhatsNew.swift \
-    tests/main.swift \
-    -o "$OUT"
+# One object file per source, compiled several at a time, then linked. Handing
+# swiftc everything in one go used a single core for most of the run.
+FILES=(
+    src/Note.swift
+    src/NoteContext.swift
+    src/NoteViewState.swift
+    src/NoteFont.swift
+    src/Headings.swift
+    src/Highlight.swift
+    src/Emphasis.swift
+    src/GlobalSearch.swift
+    src/GlobalSearchView.swift
+    src/LinkShrink.swift
+    src/Attachments.swift
+    src/AppleNotesSync.swift
+    src/TextRecognition.swift
+    src/Units.swift
+    src/CurrencyRates.swift
+    src/MathExpression.swift
+    src/UpdateChecker.swift
+    src/NoteStore.swift
+    src/Trash.swift
+    src/ClipboardCollector.swift
+    src/URLCommand.swift
+    src/NetworkDisclosure.swift
+    src/NoteExporter.swift
+    src/ExtensionPrelude.swift
+    src/ExtensionHost.swift
+    src/ReminderDirective.swift
+    src/ReminderScheduler.swift
+    src/NotesManager.swift
+    src/TextStatistics.swift
+    src/Checklist.swift
+    src/CodeBlock.swift
+    src/OrderedList.swift
+    src/ListMove.swift
+    src/KeyCombo.swift
+    src/SettingsManager.swift
+    src/GlassTint.swift
+    src/ThemeNote.swift
+    src/Celebration.swift
+    src/Motion.swift
+    src/EdgeReveal.swift
+    src/PlainTextEditor.swift
+    src/EditorAccessibility.swift
+    src/EdgeStackView.swift
+    src/EdgeTrigger.swift
+    src/PreferencesView.swift
+    src/SettingsWindow.swift
+    src/MainMenu.swift
+    src/UndoRouter.swift
+    src/EditorContextMenu.swift
+    tests/NotesManagerTests.swift
+    tests/ReminderDirectiveTests.swift
+    tests/ResizableCardTests.swift
+    tests/UpdateCheckerTests.swift
+    tests/ImageMarkdownVisibilityTests.swift
+    tests/ImageLineLayoutTests.swift
+    tests/GlassTintTests.swift
+    tests/ThemeNoteTests.swift
+    tests/CelebrationTests.swift
+    tests/InteractionTests.swift
+    tests/OrderedListTests.swift
+    tests/BulletListTests.swift
+    tests/UILayerTests.swift
+    tests/HighlightTests.swift
+    tests/EmphasisTests.swift
+    tests/EmphasisWiringTests.swift
+    tests/PerNoteFontTests.swift
+    tests/CodeBlockTests.swift
+    tests/CoverageGapTests.swift
+    tests/FoldedMarkerLayoutTests.swift
+    tests/FormattingShortcutTests.swift
+    tests/LinkClickTests.swift
+    tests/BoldWeightTests.swift
+    tests/SelectionResidueTests.swift
+    tests/HeadingBoldTests.swift
+    tests/AppearanceContrastTests.swift
+    tests/AccentInkTests.swift
+    tests/MotionTests.swift
+    tests/EdgeRevealTests.swift
+    tests/VoiceOverTests.swift
+    tests/ModifierMaskTests.swift
+    tests/ListMoveTests.swift
+    tests/NoteViewStateTests.swift
+    tests/FontFallbackTests.swift
+    tests/SettingsWindowLogicTests.swift
+    tests/MainMenuTests.swift
+    tests/DeleteNoteUndoTests.swift
+    tests/TextSizeTests.swift
+    tests/ContextMenuTests.swift
+    tests/GlobalSearchKeyboardTests.swift
+    tests/ThemeAccentTests.swift
+    tests/CurrentLineHighlightTests.swift
+    tests/EdgeStackTests.swift
+    tests/EdgeTriggerTests.swift
+    tests/TrashTests.swift
+    tests/TrashWiringTests.swift
+    tests/ClipboardCollectorTests.swift
+    tests/URLCommandTests.swift
+    tests/NoteExporterTests.swift
+    tests/ExtensionHostTests.swift
+    tests/MathAggregateTests.swift
+    tests/LongNoteTests.swift
+    tests/NetworkDisclosureTests.swift
+    tests/BackupRestoreTests.swift
+    tests/WhatsNewTests.swift
+    tests/ReviewFixTests.swift
+    src/WhatsNew.swift
+    tests/main.swift
+)
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OBJECTS="$(dirname "$OUT")/objects"
+mkdir -p "$OBJECTS"
+trap 'rm -rf "$(dirname "$OUT")"' EXIT
+FLAGS=(-sdk "$SDK" -target arm64-apple-macos14.0 -module-name NotesManagerTests)
+(
+    cd "$OBJECTS"
+    "$SWIFTC" "${FLAGS[@]}" -c -enable-batch-mode -j "${JOT_TEST_JOBS:-4}" "${FILES[@]/#/$ROOT/}"
+)
+"$SWIFTC" "${FLAGS[@]}" "$OBJECTS"/*.o -o "$OUT"
 
 "$OUT"

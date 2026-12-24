@@ -23,13 +23,27 @@ struct Note: Identifiable, Equatable, Codable {
     /// migrate, same trade as `fontName`/`fontSize`. Unused outside Screen
     /// Edge mode; a windowed note has no card to size.
     var cardHeight: Double?
+    /// 1 to 9 when the note is pinned to Cmd+1…9. Nil on every older note, the
+    /// same trade as `fontName`; so are `context` and `daily`.
+    var pin: Int?
+    /// The app, website or folder this note is tied to.
+    var context: NoteContext?
+    /// `yyyy-MM-dd` when this is that day's daily note. Kept here rather than
+    /// read from the heading, so the heading can be edited.
+    var daily: String?
 
-    init(id: UUID = UUID(), text: String = "", fontName: String? = nil, fontSize: Double? = nil, cardHeight: Double? = nil) {
+    init(
+        id: UUID = UUID(), text: String = "", fontName: String? = nil, fontSize: Double? = nil, cardHeight: Double? = nil,
+        pin: Int? = nil, context: NoteContext? = nil, daily: String? = nil
+    ) {
         self.id = id
         self.text = text
         self.fontName = fontName
         self.fontSize = fontSize
         self.cardHeight = cardHeight
+        self.pin = pin
+        self.context = context
+        self.daily = daily
     }
 
     var isBlank: Bool {
