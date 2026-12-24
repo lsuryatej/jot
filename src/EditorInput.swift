@@ -200,7 +200,7 @@ extension ChecklistTextView {
         let lineRange = contentRange(forLineAt: selection.location)
         let line = (string as NSString).substring(with: lineRange)
 
-        // An ordered-list line (`1.` `a.` `iv.`) continues its own sequence
+        // An ordered-list line (`1.`) continues its own sequence
         // ahead of checklist-mode conversion, so typing `1.` inside a list
         // note keeps its shape instead of being wrapped as `- [ ] 1. …`.
         // Mid-line carets fall through to an ordinary newline: splitting an

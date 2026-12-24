@@ -8,8 +8,8 @@ import Foundation
 /// returns into one undoable replacement.
 ///
 /// The rules, stated once:
-///   - an item is a checkbox (`- [ ] `), a bullet (`- `) or an ordered line
-///     (`1. `, `a. `, `iv. `);
+///   - an item is a checkbox (`- [ ] `), a bullet (`- `) or a numbered line
+///     (`1. `);
 ///   - an item owns the lines below it that are indented deeper, so nested
 ///     children travel with their parent;
 ///   - an item moves among its siblings: the items at the same indent under
@@ -263,18 +263,18 @@ enum ListMove {
         }
 
         /// Whether every sibling is an ordered item numbered in sequence,
-        /// and if so the first one's marker.
-        func sequentialStart(of group: Group) -> OrderedMarkerKind? {
-            var kinds: [OrderedMarkerKind] = []
+        /// and if so the first one's number.
+        func sequentialStart(of group: Group) -> Int? {
+            var numbers: [Int] = []
             for unit in group.units {
                 guard let ordered = lines[unit.head].ordered else { return nil }
-                kinds.append(ordered.kind)
+                numbers.append(ordered.number)
             }
-            guard let first = kinds.first else { return nil }
-            var expected: OrderedMarkerKind? = first
-            for kind in kinds {
-                guard kind == expected else { return nil }
-                expected = kind.successor
+            guard let first = numbers.first else { return nil }
+            var expected: Int? = first
+            for number in numbers {
+                guard number == expected else { return nil }
+                expected = OrderedList.number(after: number)
             }
             return first
         }
@@ -294,11 +294,11 @@ enum ListMove {
 
             // Renumbered markers, by new position.
             var markers: [Int: String] = [:]
-            if var kind = sequentialStart(of: group) {
+            if var number = sequentialStart(of: group) {
                 for position in 0..<count {
-                    markers[position] = kind.text + "."
-                    guard let next = kind.successor else { break }
-                    kind = next
+                    markers[position] = "\(number)."
+                    guard let next = OrderedList.number(after: number) else { break }
+                    number = next
                 }
             }
 

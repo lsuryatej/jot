@@ -25,7 +25,7 @@ finding where a given piece of behaviour lives.
 | `src/TextStatistics.swift` | Word counts and selection sum/average |
 | `src/Checklist.swift` | Checklist parsing, rewriting, and list mode |
 | `src/CodeBlock.swift` | Code-block keyword matching and the copyable body |
-| `src/OrderedList.swift` | Numbered/lettered/roman list parsing and continuation |
+| `src/OrderedList.swift` | Numbered list parsing and continuation |
 | `src/ListMove.swift` | Moving list items (keyboard and drag), nesting and renumbering |
 | `src/Headings.swift` | Heading line parsing and marker ranges |
 | `src/ThemeNote.swift` | Theme-as-note parsing and derived palettes |

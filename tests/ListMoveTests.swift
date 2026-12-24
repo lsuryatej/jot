@@ -160,9 +160,9 @@ func runListMoveTests() {
         equal(applied(ListMove.move(.down, in: text, selection: caret(1)), to: text)?.0, "3. d\n4. c", "starts at 3")
     }
 
-    suite("letters and roman numerals renumber too") {
-        equal(applied(ListMove.move(.down, in: "a. x\nb. y", selection: caret(1)), to: "a. x\nb. y")?.0, "a. y\nb. x", "letters")
-        equal(applied(ListMove.move(.down, in: "i. x\nii. y", selection: caret(1)), to: "i. x\nii. y")?.0, "i. y\nii. x", "roman")
+    suite("lettered lines are not a list to move") {
+        equal(ListMove.move(.down, in: "a. x\nb. y", selection: caret(1)), .notInList, "letters")
+        equal(ListMove.move(.down, in: "i. x\nii. y", selection: caret(1)), .notInList, "roman")
     }
 
     suite("a list typed out of sequence is not renumbered") {

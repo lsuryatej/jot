@@ -179,7 +179,7 @@ enum Checklist {
         // Blank lines are skipped, so toggling a selection that spans paragraph
         // breaks does not litter it with empty checkboxes. Heading lines skip
         // too: they carry their own structure and never grow a checkbox.
-        // Ordered-list lines (`1.` `a.` `iv.`) skip for the same reason —
+        // Ordered-list lines (`1.`) skip for the same reason —
         // wrapping them as `- [ ] 1. eggs` would nest one list inside another.
         func isStructural(_ line: String) -> Bool {
             Heading.parse(line) != nil || OrderedList.item(in: line) != nil

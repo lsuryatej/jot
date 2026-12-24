@@ -107,14 +107,14 @@ elsewhere.
 Return on an empty bullet ends the list instead of stacking markers. Only `-`
 counts: `*` and `+` are already spent on emphasis and math.
 
-**Ordered lists.** Type `1.` or `a.` or `iv.` at the start of a line,
-anywhere in any note, and it's a list item. Return continues it, `2.`, then
-`3.`, or `b.`, or `iii.`, case preserved, and Return on an empty item ends
-the list. Markers render bold beside their text. The file keeps exactly what
+**Ordered lists.** Type `1.` at the start of a line, anywhere in any note,
+and it's a list item. Return continues it, `2.`, then `3.`, and Return on an
+empty item ends the list. Only numbers count: `a.` and `iv.` are ordinary
+text. Markers render bold beside their text. The file keeps exactly what
 you typed; nothing is renumbered behind your back. The one exception is
 moving an item: a list numbered in sequence is renumbered to stay in order.
 
-![Numbered, lettered, and roman-numeral lists in the same note](docs/screenshots/ordered-lists.png)
+![Numbered lists in a note](docs/screenshots/ordered-lists.png)
 
 **Code notes.** Type `code` alone on the first line and the whole note
 renders as monospaced code. Everything this app normally reads out of your
