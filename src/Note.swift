@@ -71,7 +71,9 @@ struct Note: Identifiable, Equatable, Codable {
     private var firstNonBlankLine: Substring? {
         var start = text.startIndex
         while start < text.endIndex {
-            let end = text[start...].firstIndex(of: "\n") ?? text.endIndex
+            // Swift reads a Windows line ending as one character that is not
+            // "\n", and files written elsewhere can have them.
+            let end = text[start...].firstIndex { $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
             let line = text[start..<end]
             if !line.trimmingCharacters(in: .whitespaces).isEmpty { return line }
             guard end < text.endIndex else { break }

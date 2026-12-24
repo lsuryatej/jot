@@ -41,6 +41,7 @@ FILES=(
     src/GlobalSearch.swift
     src/GlobalSearchView.swift
     src/LinkShrink.swift
+    src/ImageReference.swift
     src/Attachments.swift
     src/AppleNotesSync.swift
     src/TextRecognition.swift
@@ -51,6 +52,8 @@ FILES=(
     src/MathTags.swift
     src/MathExpression.swift
     src/UpdateChecker.swift
+    src/NoteLibrary.swift
+    src/FolderWatcher.swift
     src/NoteStore.swift
     src/Trash.swift
     src/ClipboardCollector.swift
@@ -147,6 +150,8 @@ FILES=(
     tests/ReviewFixTests.swift
     tests/ContextNotesTests.swift
     tests/CommandPaletteTests.swift
+    tests/NoteLibraryTests.swift
+    tests/NoteStorageTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )

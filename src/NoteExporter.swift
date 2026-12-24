@@ -25,7 +25,13 @@ enum NoteExporter {
 
     static let fileExtension = "md"
     static let maximumNameLength = 80
+    static let maximumNameBytes = 200
     static let fallbackName = "Untitled note"
+    /// Device names Windows refuses whatever the extension, which would stop
+    /// a synced or shared folder at that file.
+    private static let reservedNames: Set<String> = Set(
+        ["con", "prn", "aux", "nul"] + (1...9).flatMap { ["com\($0)", "lpt\($0)"] }
+    )
 
     // MARK: - File names
 
@@ -35,8 +41,12 @@ enum NoteExporter {
     /// case-insensitive: "Todo.md" and "todo.md" are the same file there, and
     /// treating them as different would overwrite one with the other.
     static func fileName(for note: Note, taken: Set<String>) -> String {
-        let base = sanitizedBaseName(exportTitle(for: note))
-        let lowered = Set(taken.map { $0.lowercased() })
+        numbered(sanitizedBaseName(exportTitle(for: note)), takenLowercased: Set(taken.map { $0.lowercased() }))
+    }
+
+    /// `base.md`, or `base 2.md` and up while the name is taken. The names in
+    /// `lowered` must already be lowercased.
+    static func numbered(_ base: String, takenLowercased lowered: Set<String>) -> String {
         var candidate = "\(base).\(fileExtension)"
         var counter = 2
         while lowered.contains(candidate.lowercased()) {
@@ -51,20 +61,23 @@ enum NoteExporter {
     /// Image markdown is removed line by line before the title is taken, so
     /// the first line of actual words names the file. A note that is only
     /// images is named "Image".
+    ///
+    /// Stops at the first line with words in it: while a new note is being
+    /// written its file name follows the title, so this runs on every save.
     static func exportTitle(for note: Note) -> String {
-        let withoutImages = note.text
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { line -> String in
-                var stripped = String(line) as NSString
-                for reference in Attachments.references(in: String(line)).reversed() {
-                    stripped = stripped.replacingCharacters(in: reference.range, with: "") as NSString
+        var hasImage = false
+        for line in note.text.lazy.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+            var words = String(line)
+            if words.contains("![") {
+                for reference in Attachments.references(in: words).reversed() {
+                    hasImage = true
+                    words = (words as NSString).replacingCharacters(in: reference.range, with: "")
                 }
-                return stripped as String
             }
-            .joined(separator: "\n")
-        let title = Note(text: withoutImages).title
-        if title == "Untitled note", !Attachments.references(in: note.text).isEmpty { return "Image" }
-        return title
+            let title = Note(text: words)
+            if !title.isBlank { return title.title }
+        }
+        return hasImage ? "Image" : fallbackName
     }
 
     /// The title, made safe to use as a file name on macOS and on the places
@@ -98,8 +111,13 @@ enum NoteExporter {
         if trimmed.count > maximumNameLength {
             trimmed = trimmed.prefix(maximumNameLength)
         }
+        // 80 characters can still be far more than the 255 bytes a name may
+        // have: a family emoji alone is 25. Some are left over for a number,
+        // the conflict stamp and the extension.
+        while trimmed.utf8.count > maximumNameBytes { trimmed.removeLast() }
         let result = trimmed.trimmingCharacters(in: .whitespaces)
-        return result.isEmpty ? fallbackName : result
+        if result.isEmpty { return fallbackName }
+        return reservedNames.contains(result.lowercased()) ? result + " note" : result
     }
 
     private static func isControl(_ scalar: Unicode.Scalar) -> Bool {

@@ -49,9 +49,20 @@ final class NotesManager: ObservableObject {
     @Published var currentIndex: Int = 0 {
         didSet {
             guard notes.indices.contains(currentIndex) else { return }
-            seedIfNeeded(noteID: notes[currentIndex].id, text: notes[currentIndex].text)
+            let id = notes[currentIndex].id
+            if id != shownNoteID {
+                // Going to another note is what ends the writing of this one.
+                if lastEditedID == shownNoteID { lastEditedID = nil }
+                shownNoteID = id
+            }
+            seedIfNeeded(noteID: id, text: notes[currentIndex].text)
         }
     }
+
+    /// Set when something about storage needs saying: a folder that is not
+    /// there, a note changed in two places. Shown until the user closes it (set
+    /// it to nil), or until it stops being true.
+    @Published var storageProblem: StorageProblem?
 
     /// A running countdown now survives navigating away from the note that
     /// started it — it used to be cleared on every note switch, which read
@@ -156,6 +167,16 @@ final class NotesManager: ObservableObject {
     }()
 
     private let store: NoteStore
+    /// Notes whose files are to go with the next save that reaches the folder:
+    /// deleted ones, once Recently Deleted has them, and ones left blank.
+    private var pendingDeletions: Set<UUID> = []
+    /// The note last typed in. Not always `currentIndex`: Screen Edge shows
+    /// every note as a card of its own.
+    private var lastEditedID: UUID?
+    private var shownNoteID: UUID?
+    private var lastProblem: StorageProblem?
+    private var watcher: FolderWatcher?
+    private var pendingCheck: DispatchWorkItem?
     private let trashStore: TrashStore
 
     /// Recently Deleted, newest first. A deleted note with any text lands
@@ -196,10 +217,12 @@ final class NotesManager: ObservableObject {
         // clamp bug in `SettingsManager.init` for the same lesson learned
         // the hard way), so the initial note is seeded explicitly here too.
         // `seedIfNeeded` is idempotent, so this never double-seeds.
+        shownNoteID = currentNoteID
         if notes.indices.contains(currentIndex) {
             seedIfNeeded(noteID: notes[currentIndex].id, text: notes[currentIndex].text)
         }
         purgeTrash()
+        noteStorageProblem()
     }
 
     // MARK: - Text
@@ -210,6 +233,7 @@ final class NotesManager: ObservableObject {
             guard notes.indices.contains(currentIndex) else { return }
             let id = notes[currentIndex].id
             notes[currentIndex].text = newValue
+            lastEditedID = id
             evaluateTimer(in: newValue, noteID: id)
             evaluateReminders(in: newValue, noteID: id)
             scheduleSave()
@@ -252,6 +276,7 @@ final class NotesManager: ObservableObject {
         // edit is evaluated, or any keystroke would restart them.
         seedIfNeeded(noteID: id, text: notes[index].text)
         notes[index].text = newValue
+        lastEditedID = id
         // Unconditional now, not just for whichever card happens to be
         // `currentIndex`: Screen Edge mode shows every note as its own
         // editable card, and a timer/Pomodoro directive typed into any of
@@ -323,11 +348,13 @@ final class NotesManager: ObservableObject {
         // is gone on quit. If that copy can't be written, the note stays:
         // deleting it anyway would leave it only in memory.
         guard moveToTrash(notes[index], at: index) else { return false }
+        pendingDeletions.insert(id)
         guard notes.count > 1 else {
             // Never leave the model with nothing to address. The blank note
             // left behind gets an id of its own: keeping the deleted one's
             // made the next thing written there share it, and deleting that
-            // too replaced the first note in Recently Deleted.
+            // too replaced the first note in Recently Deleted. It gets no pin,
+            // tie or date either: those left with the note and come back with it.
             notes[index] = Note(fontName: notes[index].fontName, fontSize: notes[index].fontSize,
                                 cardHeight: notes[index].cardHeight)
             forgetTimerState(for: id)
@@ -396,8 +423,10 @@ final class NotesManager: ObservableObject {
                 // The cleared note has been written in since. Its new text is
                 // not the undo's to overwrite, so the old content comes back
                 // beside it as a note of its own.
-                note = Note(text: note.text, fontName: note.fontName, fontSize: note.fontSize, cardHeight: note.cardHeight)
+                note = note.duplicate()
             }
+            // A pin given to another note in the meantime stays there.
+            note = note.yielding(to: notes)
             position = min(deleted.index, notes.count)
             notes.insert(note, at: position)
         }
@@ -523,6 +552,7 @@ final class NotesManager: ObservableObject {
         else { return }
 
         let currentID = notes[currentIndex].id
+        forgetFiles(ofBlankNotesExcept: [currentID, id])
         notes.removeAll { $0.isBlank && $0.id != currentID && $0.id != id }
         guard let target = notes.firstIndex(where: { $0.id == id }) else { return }
         currentIndex = target
@@ -951,15 +981,15 @@ final class NotesManager: ObservableObject {
             } else {
                 // The same note with different text: both are kept, the
                 // deleted version beside the live one as a note of its own.
-                let copy = Note(text: item.note.text, fontName: item.note.fontName,
-                                fontSize: item.note.fontSize, cardHeight: item.note.cardHeight)
+                // The live one keeps its pin, tie and date.
+                let copy = item.note.duplicate().yielding(to: notes)
                 let at = min(live + 1, notes.count)
                 notes.insert(copy, at: at)
                 currentIndex = at
             }
         } else {
             let at = min(max(0, item.originalIndex), notes.count)
-            notes.insert(item.note, at: at)
+            notes.insert(item.note.yielding(to: notes), at: at)
             currentIndex = at
         }
         // The Recently Deleted copy goes only once the notes file has the note.
@@ -981,9 +1011,16 @@ final class NotesManager: ObservableObject {
     /// are cleared, the same as deleting those notes would.
     @discardableResult
     func restoreBackup(_ backup: NoteStore.Backup) -> Bool {
+        // Anything changed on disk and not yet seen here has to be in the
+        // pre-restore copy as well, and with no folder there is nothing to
+        // restore into.
+        guard checkForExternalChanges() else { return false }
         pendingSave?.cancel()
         guard let restored = try? store.restore(backup, replacing: notes) else { return false }
         for note in notes { forgetTimerState(for: note.id) }
+        // The files of notes the backup does not have. Their text is in the
+        // copy that was just made.
+        pendingDeletions.formUnion(Set(notes.map(\.id)).subtracting(restored.map(\.id)))
         notes = restored
         currentIndex = max(0, notes.count - 1)
         flush()
@@ -1011,6 +1048,7 @@ final class NotesManager: ObservableObject {
     /// navigation and quit rather than on every keystroke, since purging mid-typing
     /// would delete the very note being written.
     private func purgeEmptyNotesPreservingCurrent() {
+        forgetFiles(ofBlankNotesExcept: currentNoteID.map { [$0] } ?? [])
         let current = currentText
         var kept: [Note] = []
         var newIndex = 0
@@ -1029,11 +1067,19 @@ final class NotesManager: ObservableObject {
         _ = current
     }
 
+    /// Clearing a note and moving on discards it, as it always has. Its file
+    /// has to be named here: the folder keeps every file it was not told to
+    /// remove.
+    private func forgetFiles(ofBlankNotesExcept kept: Set<UUID>) {
+        for note in notes where note.isBlank && !kept.contains(note.id) { pendingDeletions.insert(note.id) }
+    }
+
     private func scheduleSave() {
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.store.save(self.notes)
+            self.pendingSave = nil
+            self.writeNotes()
             self.onPersist?(self.notes)
         }
         pendingSave = work
@@ -1050,14 +1096,178 @@ final class NotesManager: ObservableObject {
     func flush() -> Bool {
         pendingSave?.cancel()
         pendingSave = nil
-        let saved = store.save(notes)
+        let saved = writeNotes()
         onPersist?(notes)
         return saved
+    }
+
+    // MARK: - The notes folder
+
+    /// Notes whose file name may still follow their title.
+    private var beingWritten: Set<UUID> { Set([currentNoteID, lastEditedID].compactMap { $0 }) }
+
+    @discardableResult
+    private func writeNotes() -> Bool {
+        pendingDeletions.subtract(notes.map(\.id))
+        let outcome = store.persist(notes, deleting: pendingDeletions, editing: beingWritten)
+        if outcome.isAvailable { pendingDeletions = [] }
+        take(outcome)
+        return outcome.saved
+    }
+
+    /// Looks for notes changed, added, renamed or removed outside Jot and
+    /// shows them. Called when Jot becomes active and by the folder watcher.
+    /// False when the folder cannot be read; the notes in memory stay.
+    @discardableResult
+    func checkForExternalChanges() -> Bool {
+        pendingCheck?.cancel()
+        pendingCheck = nil
+        let outcome = store.check(notes, editing: beingWritten)
+        take(outcome)
+        if outcome.notes != nil { onPersist?(notes) }
+        if outcome.needsRecheck {
+            let work = DispatchWorkItem { [weak self] in _ = self?.checkForExternalChanges() }
+            pendingCheck = work
+            let wait = outcome.downloading.isEmpty ? NoteLibrary.missingGrace + 0.1 : 5
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+        }
+        return outcome.isAvailable
+    }
+
+    /// Checks as soon as something else changes the folder. Called once by the
+    /// app; not from `init`, so that tests and tools do not start it.
+    func watchNotesFolder() {
+        watcher = store.notesFolder.flatMap { folder in
+            FolderWatcher(folder: folder) { [weak self] in self?.checkForExternalChanges() }
+        }
+    }
+
+    var notesFolder: URL? { store.notesFolder }
+
+    /// The file a note is in, for Reveal in Finder. Nil for a blank note.
+    func fileURL(ofNoteWithID id: UUID) -> URL? { store.fileURL(of: id) }
+
+    /// "Rename File to Match Title". Returns the file's name afterwards, or nil
+    /// when it could not be renamed.
+    @discardableResult
+    func renameFileToMatchTitle(noteID id: UUID) -> String? {
+        flush()
+        guard let note = notes.first(where: { $0.id == id }) else { return nil }
+        return store.renameFileToMatchTitle(of: note, in: notes)
+    }
+
+    /// "Move Notes Folder…": copies everything to `folder`, checks the copy and
+    /// uses it. The old folder stays as it was. Throws an error fit to show,
+    /// with nothing changed.
+    func moveNotesFolder(to folder: URL) throws {
+        flush()
+        try adoptFolder { try store.moveNotesFolder(to: folder, notes: notes) }
+    }
+
+    /// Opens a folder of notes where it is, without copying into it: for a
+    /// folder that was moved in Finder.
+    func useNotesFolder(at folder: URL) throws {
+        flush()
+        try adoptFolder { try store.useNotesFolder(at: folder, notes: notes) }
+    }
+
+    private func adoptFolder(_ open: () throws -> [Note]) throws {
+        var list = try open()
+        // A blank note has no file and so is not in the new folder, but it can
+        // be the one on screen.
+        if let id = currentNoteID, let current = notes.first(where: { $0.id == id }), current.isBlank,
+           !list.contains(where: { $0.id == id }), !list.allSatisfy(\.isBlank) {
+            list.append(current)
+        }
+        replaceNotes(with: list)
+        noteStorageProblem()
+        if watcher != nil { watchNotesFolder() }
+        onPersist?(notes)
+    }
+
+    private func take(_ outcome: NoteLibrary.Outcome) {
+        noteStorageProblem()
+        guard let list = outcome.notes else { return }
+        for note in outcome.removed { forgetTimerState(for: note.id) }
+        // What is being typed stays on screen. The note keeps the version from
+        // disk, and Jot's version is now the copy.
+        var shown = currentNoteID
+        if let id = shown, let copy = outcome.conflicts[id] {
+            viewStates.carryOn(from: id, as: copy)
+            shown = copy
+        }
+        if let id = lastEditedID, let copy = outcome.conflicts[id] { lastEditedID = copy }
+        replaceNotes(with: list, showing: shown)
+        let scheduled = scheduledReminderDates
+        for id in outcome.updated.union(outcome.conflicts.values) {
+            if let note = notes.first(where: { $0.id == id }) { textArrived(in: note) }
+        }
+        // A reminder whose line went with Jot's version goes with it.
+        for (id, copy) in outcome.conflicts {
+            guard let title = notes.first(where: { $0.id == copy })?.title else { continue }
+            for (source, date) in scheduled[id] ?? [:]
+            where date > Date() && seenReminderSources[id]?.contains(source) != true
+                && seenReminderSources[copy]?.contains(source) == true {
+                reminderScheduler.schedule(
+                    identifier: reminderIdentifier(noteID: copy, source: source), fireDate: date, title: title, body: source)
+                scheduledReminderDates[copy, default: [:]][source] = date
+            }
+        }
+    }
+
+    private func replaceNotes(with list: [Note], showing id: UUID? = nil) {
+        let shown = id ?? currentNoteID
+        let fallback = currentIndex
+        notes = list.isEmpty ? [Note()] : list
+        currentIndex = notes.firstIndex { $0.id == shown } ?? min(max(0, fallback), notes.count - 1)
+    }
+
+    /// Text that came from a file is not something just typed: a countdown or
+    /// reminder in it does not start, the same as when Jot opens. One whose
+    /// line is no longer there does stop.
+    private func textArrived(in note: Note) {
+        let isCode = CodeBlock.isCodeMode(note.text, keyword: codeKeyword)
+        let timer = isCode ? nil : Self.firstTimerDirective(in: note.text, keyword: timerKeyword)?.source
+        let pomodoro = isCode ? nil : Self.firstPomodoroDirective(in: note.text, keyword: pomodoroKeyword)?.source
+        if activeTimerOwnerID == note.id {
+            let isGone = activePomodoroPhase != nil
+                ? pomodoro != seenPomodoroSource[note.id]
+                : timer != seenTimerSource[note.id]
+            if isGone {
+                activeTimerEnd = nil
+                activePomodoroPhase = nil
+                pomodoroCycle = nil
+                activeTimerOwnerID = nil
+            }
+        }
+        seenTimerSource[note.id] = timer
+        seenPomodoroSource[note.id] = pomodoro
+        let reminders = Set(ReminderDirective.directives(in: note.text, keyword: reminderKeyword, codeKeyword: codeKeyword).map(\.source))
+        let gone = (seenReminderSources[note.id] ?? []).subtracting(reminders)
+        if !gone.isEmpty {
+            reminderScheduler.cancel(identifiers: gone.map { reminderIdentifier(noteID: note.id, source: $0) })
+            for source in gone { scheduledReminderDates[note.id]?[source] = nil }
+        }
+        seenReminderSources[note.id] = reminders.isEmpty ? nil : reminders
+        seededNoteIDs.insert(note.id)
+    }
+
+    /// Publishes a problem once, when it appears, so that closing the banner
+    /// is not undone by the next save.
+    private func noteStorageProblem() {
+        guard store.problem != lastProblem else { return }
+        lastProblem = store.problem
+        if let problem = store.problem {
+            storageProblem = problem
+        } else if storageProblem?.isOngoing == true {
+            storageProblem = nil
+        }
     }
 
     /// Purge and write. Called when the app is quitting.
     func flushForTermination() {
         purgeEmptyNotesPreservingCurrent()
         flush()
+        store.refreshBackup(of: notes)
     }
 }
