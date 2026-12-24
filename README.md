@@ -154,10 +154,13 @@ with no space stays ordinary text.
 
 **Bold, italic, and inline code.** `**bold**`, `*italic*` and `` `code` ``
 render with their markers folded away. **Cmd+B** and **Cmd+I** write the
-markers for you: with a selection they wrap it, and pressed on text that is
-already bold (or italic) they take the markers back off. With no selection, a
-caret inside a word wraps that word; anywhere else they drop an empty pair
-with the caret between. Each press is one Cmd+Z. Underscore emphasis
+markers for you, on exactly what you selected: part of a bold phrase can be
+unbolded, a selection that overlaps one extends it, and bold and italic
+combine (`***both***`). A selection over several lines formats each line. With
+no selection, a caret inside a styled phrase takes its markers off, inside a
+plain word styles that word, and anywhere else drops an empty pair with the
+caret between. If the markers can't express the result, nothing changes.
+Each press is one Cmd+Z. Underscore emphasis
 (`_like this_`) is deliberately left literal, so `some_var_name` never turns
 italic halfway through.
 
