@@ -45,6 +45,7 @@ FILES=(
     src/CurrencyRates.swift
     src/MathExpression.swift
     src/UpdateChecker.swift
+    src/NoteLibrary.swift
     src/NoteStore.swift
     src/Trash.swift
     src/ClipboardCollector.swift
@@ -133,6 +134,7 @@ FILES=(
     tests/BackupRestoreTests.swift
     tests/WhatsNewTests.swift
     tests/ReviewFixTests.swift
+    tests/NoteLibraryTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
