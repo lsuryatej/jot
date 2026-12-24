@@ -92,7 +92,7 @@ actor AppleNotesSync {
     /// touching the real notes directory.
     static func htmlBody(
         for note: Note,
-        attachmentsBase: URL = NoteStore.defaultFileURL().deletingLastPathComponent()
+        attachmentsBase: URL = Attachments.baseURL
     ) -> String {
         NotesText.lines(note.text)
             .map { htmlForLine($0.raw, attachmentsBase: attachmentsBase) }
@@ -224,7 +224,7 @@ actor AppleNotesSync {
     @discardableResult
     func sync(
         mode: Mode,
-        attachmentsBase: URL = NoteStore.defaultFileURL().deletingLastPathComponent(),
+        attachmentsBase: URL = Attachments.baseURL,
         notes: @Sendable () async -> [Note],
         apply: @Sendable ([JotNotesEdit]) async -> Set<UUID>
     ) async -> Result {
