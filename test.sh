@@ -70,6 +70,8 @@ FILES=(
     src/TextStatistics.swift
     src/Checklist.swift
     src/CodeBlock.swift
+    src/CodeFence.swift
+    src/CodeHighlighter.swift
     src/OrderedList.swift
     src/ListMove.swift
     src/KeyCombo.swift
@@ -79,6 +81,23 @@ FILES=(
     src/Celebration.swift
     src/Motion.swift
     src/EdgeReveal.swift
+    src/SwipeNavigation.swift
+    src/TextHeightBackgroundLayoutManager.swift
+    src/ChecklistTextView.swift
+    src/EditorFormatting.swift
+    src/EditorInput.swift
+    src/EditorCodeBlocks.swift
+    src/EditorFences.swift
+    src/EditorLists.swift
+    src/EditorMouse.swift
+    src/EditorDrawing.swift
+    src/EditorCurrentLine.swift
+    src/EditorImages.swift
+    src/EditorImageEditing.swift
+    src/EditorMath.swift
+    src/EditorLinks.swift
+    src/EditorFolding.swift
+    src/EditorStyling.swift
     src/PlainTextEditor.swift
     src/EditorAccessibility.swift
     src/EdgeStackView.swift
@@ -110,6 +129,8 @@ FILES=(
     tests/EmphasisWiringTests.swift
     tests/PerNoteFontTests.swift
     tests/CodeBlockTests.swift
+    tests/CodeFenceTests.swift
+    tests/MathCopyTests.swift
     tests/CoverageGapTests.swift
     tests/FoldedMarkerLayoutTests.swift
     tests/FormattingShortcutTests.swift

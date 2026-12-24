@@ -99,6 +99,16 @@ func runRestyleRangeTests() {
         let r4 = ChecklistTextView.restyleRange(in: text, editedRange: edit, oldMathLines: [], newMathLines: flags, includeFirstLine: false)
         equal(r4, text.lineRange(for: edit), "no previous state: just the edited lines")
 
+        let r5 = ChecklistTextView.restyleRange(in: text, editedRange: NSRange(location: 7, length: 1), oldMathLines: flags, newMathLines: flags, includeFirstLine: false)
+        equal(r5, NSRange(location: 6, length: 12), "a typed line break also restyles the line it made")
+    }
+
+    suite("Return in the middle of a heading leaves ordinary text below it") {
+        let view = makeTextView("a\n# big words")
+        view.setSelectedRange(NSRange(location: 8, length: 0))
+        view.insertNewline(nil)
+        let font = view.textStorage?.attribute(.font, at: 10, effectiveRange: nil) as? NSFont
+        equal(font?.pointSize, 13, "the half that moved down is body size")
     }
 
     suite("typing a variable definition restyles the later line that changes from emphasis to math") {

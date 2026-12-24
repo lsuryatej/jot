@@ -25,7 +25,9 @@ finding where a given piece of behaviour lives.
 | `src/TextStatistics.swift` | Word counts and selection sum/average |
 | `src/Checklist.swift` | Checklist parsing, rewriting, and list mode |
 | `src/CodeBlock.swift` | Code-block keyword matching and the copyable body |
-| `src/OrderedList.swift` | Numbered/lettered/roman list parsing and continuation |
+| `src/CodeFence.swift` | Finding fenced code blocks, and blanking them out for every other parser |
+| `src/CodeHighlighter.swift` | Comments, strings, numbers and keywords in fenced code, per language |
+| `src/OrderedList.swift` | Numbered list parsing and continuation |
 | `src/ListMove.swift` | Moving list items (keyboard and drag), nesting and renumbering |
 | `src/Headings.swift` | Heading line parsing and marker ranges |
 | `src/ThemeNote.swift` | Theme-as-note parsing and derived palettes |
@@ -45,7 +47,24 @@ finding where a given piece of behaviour lives.
 | `src/TextRecognition.swift` | Vision-backed screenshot to text |
 | `src/AppleNotesSync.swift` | One-way push into Apple Notes |
 | `src/ContentView.swift` | Panel UI: header, editor, timer overlay, share |
-| `src/PlainTextEditor.swift` | `NSTextView` wrapper: swipe, images, math rendering |
+| `src/PlainTextEditor.swift` | SwiftUI wrapper around the editor: settings in, text out, note switches |
+| `src/ChecklistTextView.swift` | The editor's `NSTextView`: its stored state, selection, and loading a note. The `Editor*` files below extend it |
+| `src/EditorStyling.swift` | Restyling after an edit: which lines, and what each looks like |
+| `src/EditorFolding.swift` | Keeping markers and link paths out of the line while the text keeps them |
+| `src/EditorInput.swift` | Shortcuts, Return, Tab, paste, dropped images |
+| `src/EditorFormatting.swift` | Checklist, highlight, bold and italic commands |
+| `src/EditorLists.swift` | List mode, and moving list items by keyboard or drag |
+| `src/EditorCodeBlocks.swift` | The `code` keyword as the editor acts on it |
+| `src/EditorFences.swift` | Fenced code in the editor: its colours, and what an edit to a fence repaints |
+| `src/EditorMouse.swift` | Clicks and cursors |
+| `src/EditorImages.swift` | Placing, sizing and tinting inline images |
+| `src/EditorImageEditing.swift` | Images as single characters: selecting, typing beside, deleting, resizing |
+| `src/EditorLinks.swift` | Shortened links and opening them |
+| `src/EditorMath.swift` | Math results in the margin |
+| `src/EditorDrawing.swift` | Caret, writing guides, paint order |
+| `src/EditorCurrentLine.swift` | The current-line highlight |
+| `src/TextHeightBackgroundLayoutManager.swift` | Highlight, code and selection backgrounds at the right height |
+| `src/SwipeNavigation.swift` | Swipes, mouse wheels and side buttons that switch notes |
 | `src/EditorAccessibility.swift` | VoiceOver for the editor: spoken math results, Results rotor, images as "Image" |
 | `src/NotesManager.swift` | Note state, navigation, timer parsing |
 | `src/NoteStore.swift` | Atomic file persistence, backups, and migrations |
@@ -68,7 +87,7 @@ finding where a given piece of behaviour lives.
 
 ## Test isolation
 
-`NotesManager`, `NoteStore`, `MathExpression`, `Checklist`, `CodeBlock`, `OrderedList`, `ListMove`,
+`NotesManager`, `NoteStore`, `MathExpression`, `Checklist`, `CodeBlock`, `CodeFence`, `CodeHighlighter`, `OrderedList`, `ListMove`,
 `GlobalSearch`, `LinkShrink`, and `Attachments` are deliberately free of
 SwiftUI and AppKit, so every rule in them is covered by a dependency-free
 test. The theme parser, glass tints, and celebration configuration touch
