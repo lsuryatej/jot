@@ -114,7 +114,10 @@ struct NotesFolder {
         }
         guard let data = try? Data(contentsOf: record),
               let location = try? JSONDecoder().decode(Location.self, from: data)
-        else { throw Self.openJotFirst }
+        else {
+            throw Failure(.unavailable, "Jot lost track of which folder your notes are in. "
+                + "Open Jot and choose it in Settings, then try again.")
+        }
         // The rule `NoteStore` has for copies made for a test run.
         if ProcessInfo.processInfo.environment["JOT_NOTES_FILE"] != nil,
            location.folder != nil, location.notesFile != notesFile.path { throw Self.openJotFirst }

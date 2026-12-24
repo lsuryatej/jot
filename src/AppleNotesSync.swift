@@ -295,7 +295,7 @@ actor AppleNotesSync {
             if links[index].gone == .there, stubs[links[index].notes] != nil { links[index].gone = nil }
         }
         let linkedHere = Set(links.map(\.jot))
-        let linkedThere = Set(links.filter { $0.gone != .here }.map(\.notes))
+        var linkedThere = Set(links.filter { $0.gone != .here }.map(\.notes))
         var unlinkedHere = jot.filter { !linkedHere.contains($0.id) && !$0.isBlank }
 
         var wanted: [String] = []
@@ -309,10 +309,15 @@ actor AppleNotesSync {
             wanted.append(link.notes)
         }
         let deletedHere = Set(links.filter { $0.gone == .here }.map(\.notes))
+        // Linked to a note that is not there. Setting up iCloud again gives
+        // every note a new id, so it may be there under another one.
+        let adrift = links.indices.filter {
+            stubs[links[$0].notes] == nil && mine[links[$0].jot].map { !$0.isBlank } == true
+        }
         for stub in folder?.notes ?? [] where !linkedThere.contains(stub.id) {
             if stub.locked {
                 if twoWay, !deletedHere.contains(stub.id) { refuse(stub.id, "A note in Apple Notes", .locked) }
-            } else if !unlinkedHere.isEmpty || (twoWay && !deletedHere.contains(stub.id)) {
+            } else if !unlinkedHere.isEmpty || ((twoWay || !adrift.isEmpty) && !deletedHere.contains(stub.id)) {
                 wanted.append(stub.id)
             }
         }
@@ -323,6 +328,25 @@ actor AppleNotesSync {
                 // Sharing a folder shares what is in it.
                 if folder?.shared == true { note.shared = true }
                 contents[note.id] = note
+            }
+        }
+
+        if !adrift.isEmpty {
+            var found: [String: [AppleNote]] = [:]
+            for stub in folder?.notes ?? [] where !linkedThere.contains(stub.id) && !deletedHere.contains(stub.id) {
+                guard let note = contents[stub.id], !note.locked, !NotesText.isBlank(note.text) else { continue }
+                found[NotesText.matchKey(notes: note.text), default: []].append(note)
+            }
+            for index in adrift {
+                // What Notes last held, which an edit in Jot does not change.
+                guard let last = links[index].held ?? links[index].agreed?.notes else { continue }
+                let key = NotesText.matchKey(notes: last)
+                guard let at = found[key]?.firstIndex(where: { NotesText.notesKey($0.text) == NotesText.notesKey(last) }),
+                      let note = found[key]?.remove(at: at) else { continue }
+                links[index].notes = note.id
+                links[index].gone = nil
+                links[index].modified = nil
+                linkedThere.insert(note.id)
             }
         }
 
@@ -406,6 +430,10 @@ actor AppleNotesSync {
                 case .unlinkThere:
                     link.gone = .there
                     kept.append(link)
+                    // Silence would leave the user thinking the edit went over.
+                    if let note, !note.isBlank, link.agreed.map({ NotesText.jotKey($0.jot) != NotesText.jotKey(note.text) }) ?? true {
+                        refuse(link.notes, note.title, .deleted)
+                    }
                 default:
                     break
                 }

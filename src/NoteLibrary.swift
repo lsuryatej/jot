@@ -15,7 +15,7 @@ import Foundation
 final class NoteLibrary {
     static let indexVersion = 1
     static let privateDirectoryName = ".jot"
-    private static let indexName = "index.json"
+    static let indexName = "index.json"
 
     /// How long a file has to be gone before its note is dropped. Some editors
     /// and git save by deleting a file and writing it again, and a look taken
@@ -261,7 +261,12 @@ final class NoteLibrary {
         indexStamp = Self.info(at: indexURL)?.stamp
         guard indexStamp != nil else { return nil }
         if let data = try? Data(contentsOf: indexURL),
-           let index = try? JSONDecoder().decode(Index.self, from: data) { return index }
+           var index = try? JSONDecoder().decode(Index.self, from: data) {
+            // Notes are written to these names, and in a shared folder anyone
+            // can edit them. One with a path in it leads out of the folder.
+            index.notes.removeAll { !Self.isNoteFile($0.file) || $0.file.contains("/") }
+            return index
+        }
         let kept = privateDirectory.appendingPathComponent(
             "index.unreadable-\(Self.stampFormatter.string(from: Date()))-\(UUID().uuidString.prefix(4)).json")
         try? FileManager.default.moveItem(at: indexURL, to: kept)

@@ -101,4 +101,76 @@ func runReviewFixTests() {
         check(MathExpression.bareQuantity("5 USD") != nil, "a real currency code still counts")
         check(MathExpression.bareQuantity("$5") != nil, "and so does $5")
     }
+
+    // MARK: - 2.0
+
+    func scratchStore(_ base: URL) -> NoteStore {
+        NoteStore(fileURL: base.appendingPathComponent("notes.json"), allowsLegacyMigration: false)
+    }
+
+    for damage in ["damaged", "unreadable"] {
+        suite("review: \(damage == "damaged" ? "a" : "an") \(damage) record of a moved folder never passes for the old folder") {
+            withScratchFolder { base in
+                let record = base.appendingPathComponent("notes-folder.json")
+                let chosen = base.appendingPathComponent("chosen")
+                try! FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+                let first = scratchStore(base)
+                _ = first.load()
+                first.save([Note(text: "old")])
+                var notes = try! first.moveNotesFolder(to: chosen, notes: first.load())
+                notes[0].text = "new"
+                first.save(notes)
+                if damage == "damaged" { overwrite(record, "{") } else { chmod(record.path, 0) }
+
+                for launch in ["first", "second"] {
+                    let store = scratchStore(base)
+                    let shown = store.load()
+                    equal(store.problem, .folderForgotten, "\(launch) launch: it says the folder is lost")
+                    store.save(shown + [Note(text: "typed at the \(launch) launch")])
+                    chmod(record.path, 0o644)
+                    if damage == "damaged" { equal(contents(record), "{", "\(launch) launch: saving does not record the old folder") }
+                    check(contents(record)?.contains("chosen") == true || damage == "damaged", "\(launch) launch: the record is left alone")
+                    if damage == "unreadable" { chmod(record.path, 0) }
+                }
+
+                let store = scratchStore(base)
+                let used = try? store.useNotesFolder(at: chosen, notes: store.load())
+                equal(used?.map(\.text), ["new"], "choosing the folder again brings the notes back")
+                equal(scratchStore(base).load().map(\.text), ["new"], "for good")
+            }
+        }
+    }
+
+    suite("review: edits made after a failed move out of notes.json are kept") {
+        withScratchFolder { base in
+            let old = [Note(text: "one"), Note(text: "two")]
+            try! JSONEncoder().encode(old).write(to: base.appendingPathComponent("notes.json"))
+            let store = scratchStore(base)
+            // Something else puts a file in the new folder at the wrong moment.
+            store.willVerify = { overwrite($0.appendingPathComponent("three.md"), "three") }
+            var notes = store.load()
+            guard case .migrationFailed = store.problem else { return check(false, "the move is refused") }
+            notes[0].text = "one, edited"
+            store.save(notes)
+            equal(scratchStore(base).load().map(\.text), ["one, edited", "two", "three"], "the next launch has the edit, and no doubles")
+        }
+    }
+
+    suite("review: an index cannot name a file outside the notes folder") {
+        for name in ["../escaped.md", "/tmp/escaped.md", "sub/escaped.md", ".hidden.md", "run.command"] {
+            withScratchFolder { base in
+                let folder = base.appendingPathComponent("Notes"), id = UUID()
+                try! FileManager.default.createDirectory(
+                    at: folder.appendingPathComponent(".jot"), withIntermediateDirectories: true)
+                let index = ["version": 1, "notes": [["id": id.uuidString, "file": name, "hash": ""]]] as [String: Any]
+                try! JSONSerialization.data(withJSONObject: index).write(to: folder.appendingPathComponent(".jot/index.json"))
+                let library = NoteLibrary(folder: folder, createsFolder: false)
+                _ = library.load()
+                // As when the note comes back from a backup.
+                check(library.save([Note(id: id, text: "back again")]).saved, "\(name): saved")
+                equal(NoteLibrary.markdownFiles(in: folder), ["back again.md"], "\(name): under a name of its own")
+                equal(try! FileManager.default.contentsOfDirectory(atPath: base.path), ["Notes"], "\(name): nothing beside the folder")
+            }
+        }
+    }
 }

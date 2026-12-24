@@ -404,6 +404,8 @@ enum NotesRefusal: String, Codable, Equatable {
     case notStored
     /// Edited in Notes while sync only goes one way.
     case edited
+    /// Not in Apple Notes any more, and edited in Jot since.
+    case deleted
 
     var explanation: String {
         switch self {
@@ -418,6 +420,7 @@ enum NotesRefusal: String, Codable, Equatable {
         case .unreadable: return "Jot could not check what is in it."
         case .notStored: return "Apple Notes did not keep the text as Jot wrote it."
         case .edited: return "It was edited in Apple Notes, and sync only goes one way."
+        case .deleted: return "It is no longer in the Jot folder in Apple Notes."
         }
     }
 }

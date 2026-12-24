@@ -374,8 +374,9 @@ and each note is copied into a "Jot" folder in Apple Notes, one direction
 only, with its images coming along. Nothing written there is read back. A
 note you edit in Apple Notes, or that has something in it Jot can't write
 (a table, a drawing, a native checklist), is left alone from then on, and Jot
-says so once. Deleting a note in Jot never deletes it in Notes. In Dock mode the Jot
-menu also has **Sync to Apple Notes** for an immediate push.
+says so once. Deleting a note in Jot never deletes it in Notes. One you delete
+in Notes stays in Jot and is not sent again. In Dock mode the Jot menu also has
+**Sync to Apple Notes** for an immediate push.
 
 **Where notes live.** In `~/Library/Application Support/Jot/Notes`, one `.md`
 file per note with images in `Attachments/` beside them. Edit them in any

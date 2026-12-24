@@ -27,6 +27,10 @@ final class NoteStore {
     private var isOpen = false
     /// Whether `notes-folder.json` is known to be there.
     private var isLocationSaved = false
+    /// `notes-folder.json` is there and says nothing Jot can read. The notes
+    /// may be in a folder it named, so the one in use now is a guess: it is
+    /// not put on record, and the user is told, until they choose a folder.
+    private var isLocationLost = false
     private var unreadable: [String] = []
 
     /// What the user should know about, if anything. Set by every call that
@@ -148,10 +152,15 @@ final class NoteStore {
 
     private func readLocation() -> Location? {
         let url = Self.locationURL(beside: fileURL)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        guard let location = try? JSONDecoder().decode(Location.self, from: data) else {
-            moveAside(url)
-            problem = .folderForgotten
+        isLocationLost = false
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let data = try? Data(contentsOf: url),
+              let location = try? JSONDecoder().decode(Location.self, from: data)
+        else {
+            // Left where it is: moved aside, the next launch would find no
+            // record and take the usual folder for the right one.
+            NSLog("Jot: could not read \(url.path)")
+            isLocationLost = true
             return nil
         }
         // A copy of somebody's Jot directory made for a test run still names
@@ -162,14 +171,26 @@ final class NoteStore {
         return location
     }
 
+    /// Records the folder Jot settled on by itself.
+    private func noteLocation(_ folder: URL) {
+        if !isLocationLost { _ = saveLocation(folder) }
+    }
+
+    /// Records a folder the user chose, whatever was on record before.
     private func saveLocation(_ folder: URL) -> Bool {
         let isDefault = folder.standardizedFileURL.path == defaultFolder.standardizedFileURL.path
         let location = Location(folder: isDefault ? nil : folder.path, notesFile: fileURL.path)
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(location).write(to: Self.locationURL(beside: fileURL), options: .atomic)
+            let url = Self.locationURL(beside: fileURL)
+            try JSONEncoder().encode(location).write(to: url, options: .atomic)
+            // Replacing a file keeps its permissions, and they can be what
+            // made the last record unreadable.
+            if isLocationLost { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) }
             isLocationSaved = true
+            isLocationLost = false
+            if problem == .folderForgotten { problem = nil }
             return true
         } catch {
             NSLog("Jot: could not record the notes folder: \(error)")
@@ -204,6 +225,7 @@ final class NoteStore {
             stuck = (try? JSONDecoder().decode([NoteLibrary.UnsavedNote].self, from: data)) ?? []
             keptUnsaved = stuck
         }
+        if isLocationLost { problem = .folderForgotten }
         if backingUp { writeBackup(of: notes) }
         return notes.isEmpty ? [Note()] : notes
     }
@@ -227,11 +249,11 @@ final class NoteStore {
             let missing = old.filter { !$0.isBlank && !ids.contains($0.id) && !texts.contains($0.text) }
                 .map { $0.yielding(to: notes) }
             guard !missing.isEmpty else {
-                _ = saveLocation(defaultFolder)
+                noteLocation(defaultFolder)
                 return notes
             }
             let outcome = library.save(missing + notes)
-            if outcome.saved { _ = saveLocation(defaultFolder) }
+            if outcome.saved { noteLocation(defaultFolder) }
             return outcome.notes ?? missing + notes
         }
 
@@ -335,8 +357,10 @@ final class NoteStore {
         let destination = defaultFolder
         let attachments = fileURL.deletingLastPathComponent().appendingPathComponent(Attachments.directoryName)
         let fileManager = FileManager.default
+        let before = (try? fileManager.contentsOfDirectory(atPath: destination.path)) ?? []
+        var placed: [Note] = []
         do {
-            let isEmpty = (try? fileManager.contentsOfDirectory(atPath: destination.path))?.isEmpty ?? true
+            let isEmpty = before.isEmpty
             let notes: [Note]
             if isEmpty {
                 let staging = destination.deletingLastPathComponent()
@@ -352,22 +376,42 @@ final class NoteStore {
             } else {
                 notes = try fill(destination, with: old, attachments: attachments)
             }
+            placed = notes
             let library = NoteLibrary(folder: destination, createsFolder: true)
             let outcome = library.load()
             try verify(outcome.notes ?? [], against: notes)
-            _ = saveLocation(destination)
+            noteLocation(destination)
             use(library)
             isOpen = true
             NSLog("Jot: moved \(notes.count) note(s) into \(destination.path)")
             return notes
         } catch {
             NSLog("Jot: notes stay in \(fileURL.path): \(error)")
+            if !placed.isEmpty { takeBack(placed, from: destination, keeping: Set(before)) }
             mode = .notesFile
             library = nil
             Self.active = nil
             problem = .migrationFailed(error.localizedDescription)
             return old
         }
+    }
+
+    /// Undoes a move that did not check out. The index goes first: with it
+    /// there, the next launch would open these copies in place of `notes.json`
+    /// and whatever was typed since. Files with any other text are not Jot's.
+    private func takeBack(_ notes: [Note], from folder: URL, keeping others: Set<String>) {
+        let fileManager = FileManager.default
+        let privateDirectory = folder.appendingPathComponent(NoteLibrary.privateDirectoryName)
+        let index = privateDirectory.appendingPathComponent(NoteLibrary.indexName)
+        if unlink(index.path) != 0 { NSLog("Jot: could not remove \(index.path): \(String(cString: strerror(errno)))") }
+        rmdir(privateDirectory.path)
+        let texts = Set(notes.map { Data($0.text.utf8) })
+        for name in NoteLibrary.markdownFiles(in: folder) where !others.contains(name) {
+            let file = folder.appendingPathComponent(name)
+            if let data = try? Data(contentsOf: file), texts.contains(data) { try? fileManager.removeItem(at: file) }
+        }
+        // `rmdir` only takes a folder with nothing left in it.
+        rmdir(folder.path)
     }
 
     /// Writes `notes` into `folder`, beside whatever is there already, and
@@ -601,7 +645,7 @@ final class NoteStore {
     private func finish(_ outcome: NoteLibrary.Outcome) {
         keepUnsaved(outcome.unsaved)
         if !isLocationSaved, outcome.saved, let library, !library.fileNames.isEmpty {
-            _ = saveLocation(library.folder)
+            noteLocation(library.folder)
         }
         report(outcome)
     }
@@ -619,7 +663,7 @@ final class NoteStore {
         } else if !outcome.downloading.isEmpty {
             problem = .downloading(outcome.downloading.count)
         } else {
-            problem = nil
+            problem = isLocationLost ? .folderForgotten : nil
         }
     }
 
@@ -941,8 +985,8 @@ enum StorageProblem: Equatable {
     /// first kind goes away by itself.
     var isOngoing: Bool {
         switch self {
-        case .folderUnavailable, .notSaved, .unreadable, .downloading: return true
-        case .migrationFailed, .folderForgotten, .folderRebuilt, .conflict: return false
+        case .folderUnavailable, .folderForgotten, .notSaved, .unreadable, .downloading: return true
+        case .migrationFailed, .folderRebuilt, .conflict: return false
         }
     }
 

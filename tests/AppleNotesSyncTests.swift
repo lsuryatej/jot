@@ -305,6 +305,52 @@ private func syncChecks() {
         equal(bench.there, ["one"], "and is not made again, even after an edit")
     }
 
+    suite("Apple Notes: the same notes under new ids") {
+        for mode in [AppleNotesSync.Mode.pushOnly, .twoWay] {
+            // iCloud Notes set up again: every note is back, none by its old id.
+            func renew(_ bench: Bench) {
+                let texts = bench.there
+                for id in bench.notes.order { bench.notes.delete(id) }
+                for text in texts { bench.notes.add(text) }
+            }
+            for noticedFirst in [true, false] {
+                let bench = Bench()
+                bench.jot = [Note(text: "one"), Note(text: "two"), Note(text: "two")]
+                bench.run(mode)
+                if noticedFirst {
+                    // A sync runs before the notes have come down again.
+                    let kept = bench.notes.notes, order = bench.notes.order
+                    for id in order { bench.notes.delete(id) }
+                    bench.run(mode)
+                    (bench.notes.notes, bench.notes.order) = (kept, order)
+                }
+                renew(bench)
+                bench.jot[0].text = "one, edited"
+                let result = bench.run(mode)
+                equal(bench.there, ["one, edited", "two", "two"], "\(mode), \(noticedFirst): an edit still goes over")
+                equal([result.created, result.updated, result.added], [0, 1, 0], "\(mode), \(noticedFirst): and nothing is doubled")
+                equal(result.notices, [], "\(mode), \(noticedFirst): with nothing to report")
+                bench.relaunch()
+                bench.jot[1].text = "two, edited"
+                equal(bench.run(mode).updated, 1, "\(mode), \(noticedFirst): the next one too")
+            }
+        }
+    }
+
+    suite("Apple Notes: an edit to a note deleted over there") {
+        let bench = Bench()
+        bench.jot = [Note(text: "one"), Note(text: "two")]
+        bench.run(.pushOnly)
+        bench.notes.delete(bench.only)
+        equal(bench.run(.pushOnly).notices, [], "deleting it is no news")
+        bench.jot[0].text = "one, edited"
+        equal(bench.run(.pushOnly).notices, [.init(title: "one, edited", reason: .deleted)], "an edit that stays behind is")
+        equal(bench.run(.pushOnly).notices, [], "once")
+        bench.notes.add("something of the user's own")
+        bench.run(.pushOnly)
+        equal(bench.there, ["two", "something of the user's own"], "and no other note is taken for it")
+    }
+
     suite("Apple Notes: a note it must not write to") {
         let bench = Bench()
         bench.jot = [Note(text: "list")]
