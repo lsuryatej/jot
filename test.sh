@@ -43,6 +43,8 @@ FILES=(
     src/LinkShrink.swift
     src/ImageReference.swift
     src/Attachments.swift
+    src/NotesSyncEngine.swift
+    src/AppleNotesLibrary.swift
     src/AppleNotesSync.swift
     src/TextRecognition.swift
     src/Units.swift
@@ -152,6 +154,8 @@ FILES=(
     tests/CommandPaletteTests.swift
     tests/NoteLibraryTests.swift
     tests/NoteStorageTests.swift
+    tests/FakeNotes.swift
+    tests/AppleNotesSyncTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
