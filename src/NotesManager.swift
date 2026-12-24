@@ -644,6 +644,8 @@ final class NotesManager: ObservableObject {
 
     static func firstTimerDirective(in text: String, keyword: String = "timer") -> TimerDirective? {
         guard let regex = timerRegex(keyword: keyword) else { return nil }
+        // Fenced code is something to read, not an instruction to Jot.
+        let text = CodeFence.masked(text)
         let ns = text as NSString
         guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               let amount = Int(ns.substring(with: match.range(at: 1)))
@@ -690,6 +692,8 @@ final class NotesManager: ObservableObject {
 
     static func firstPomodoroDirective(in text: String, keyword: String = "pomodoro") -> PomodoroDirective? {
         guard let regex = pomodoroRegex(keyword: keyword) else { return nil }
+        // Fenced code is something to read, not an instruction to Jot.
+        let text = CodeFence.masked(text)
         let ns = text as NSString
         guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
               let workMinutes = Int(ns.substring(with: match.range(at: 1))),

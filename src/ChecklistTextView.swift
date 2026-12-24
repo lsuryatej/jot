@@ -322,8 +322,10 @@ final class ChecklistTextView: NSTextView {
 
     /// The note's math, evaluated once per text. Styling (for emphasis) and
     /// the margin both need it on every keystroke; they used to compute it
-    /// separately. Keyed by the text itself, so it can never be stale.
+    /// separately. Keyed by the text alone, so when the answers also depend
+    /// on the time `mathClock` is what drops it.
     var mathCache: (text: String, results: [MathExpression.LineResult?])?
+    var mathClock = MathClock()
 
     /// Recomputed alongside math, on every keystroke — the note's text is
     /// small enough that scanning it fresh each time is simpler than tracking

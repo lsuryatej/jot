@@ -71,4 +71,37 @@ func runMathCopyTests() {
         view.copyMathResult("7", onLineAt: 6, to: board)
         equal(spoken, ["Copied 7"], "and copying is spoken")
     }
+
+    suite("answers about the time are worked out again when it moves on") {
+        var now = ISO8601DateFormatter().date(from: "2026-12-24T09:38:20Z")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let context = { MathContext(now: now, calendar: calendar, locale: Locale(identifier: "en_GB")) }
+        let view = makeView("3 + 4")
+        view.mathClock.context = context
+        view.recomputeMathResults()
+        check(view.mathClock.timer == nil, "no timer for ordinary sums")
+        let clocked = makeView("words")
+        clocked.mathClock.context = context
+        clocked.insertText("\ntime in Tokyo", replacementRange: NSRange(location: 5, length: 0))
+        equal(clocked.mathResultTextsForTesting, ["18:38"], "now")
+        equal(clocked.mathClock.next, now.addingTimeInterval(40), "due on the minute")
+        now.addTimeInterval(40)
+        clocked.clockMoved()
+        equal(clocked.mathResultTextsForTesting, ["18:39"], "a minute later, with no typing")
+        equal(clocked.mathClock.next, now.addingTimeInterval(60), "and due again")
+        clocked.setSelectedRange(NSRange(location: 0, length: (clocked.string as NSString).length))
+        clocked.insertText("gone", replacementRange: clocked.selectedRange())
+        check(clocked.mathClock.timer == nil, "the timer goes with the line")
+    }
+
+    suite("timers and reminders inside fenced code do not start") {
+        let fenced = "notes\n```sh\n5m timer\npomodoro 25/5\nremind 3pm\n```"
+        check(NotesManager.firstTimerDirective(in: fenced) == nil, "timer")
+        check(NotesManager.firstPomodoroDirective(in: fenced) == nil, "pomodoro")
+        check(ReminderDirective.directives(in: fenced, keyword: "remind").isEmpty, "reminder")
+        let unfenced = fenced.replacingOccurrences(of: "```", with: "")
+        check(NotesManager.firstTimerDirective(in: unfenced) != nil, "the same timer outside a fence")
+        check(!ReminderDirective.directives(in: unfenced, keyword: "remind").isEmpty, "the same reminder outside a fence")
+    }
 }

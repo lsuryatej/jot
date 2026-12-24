@@ -23,8 +23,9 @@ extension ChecklistTextView {
     func documentMath(_ ns: NSString) -> [MathExpression.LineResult?] {
         let text = ns as String
         if let mathCache, mathCache.text == text { return mathCache.results }
-        let results = MathExpression.evaluateLines(MathExpression.lines(of: ns))
+        let (results, clockUse) = MathExpression.evaluateNote(MathExpression.lines(of: ns), context: mathClock.context())
         mathCache = (text, results)
+        followClock(clockUse)
         return results
     }
 
@@ -56,6 +57,46 @@ extension ChecklistTextView {
             results.append((range, result.text, result.isHint))
         }
         mathResults = results
+    }
+
+    // MARK: - Answers that go out of date
+
+    /// Keeps `time in Tokyo` and `days until 25 Dec` right while the note
+    /// sits open. One timer, set for the moment the answer can next change,
+    /// and none at all for a note that never mentions the time.
+    private func followClock(_ use: ClockUse) {
+        let now = mathClock.context().now
+        let next = use.nextChange(after: now)
+        guard next != mathClock.next else { return }
+        mathClock.next = next
+        mathClock.timer?.invalidate()
+        mathClock.timer = nil
+        guard let next else { return }
+        let timer = Timer(timeInterval: max(0.1, next.timeIntervalSince(now)), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clockMoved() }
+        }
+        // `.common`, or it waits for a scroll or an open menu to finish.
+        RunLoop.main.add(timer, forMode: .common)
+        mathClock.timer = timer
+
+        guard !mathClock.isObserving else { return }
+        mathClock.isObserving = true
+        for name in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange, .NSCalendarDayChanged,
+                     NSLocale.currentLocaleDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(clockChanged(_:)), name: name, object: nil)
+        }
+    }
+
+    /// The day notification arrives on a background thread.
+    @objc private nonisolated func clockChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.clockMoved() }
+    }
+
+    func clockMoved() {
+        guard mathClock.next != nil else { return }
+        mathClock.next = nil
+        recomputeMathResults()
+        needsDisplay = true
     }
 
     // MARK: - In the margin
@@ -154,4 +195,14 @@ extension ChecklistTextView {
     }
 
     static let copiedMathDuration: TimeInterval = 1.2
+}
+
+/// What an editor needs to notice that a time-based answer has gone stale.
+struct MathClock {
+    /// Replaced in tests, which cannot wait for midnight.
+    var context: () -> MathContext = { MathContext() }
+    /// When the answers can next change, nil for never.
+    var next: Date?
+    var timer: Timer?
+    var isObserving = false
 }
