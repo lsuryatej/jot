@@ -193,6 +193,26 @@ func runEmphasisTests() {
               "only the characters touching the markers have to be non-whitespace")
     }
 
+    suite("Cmd+B and Cmd+I anywhere in stacked markers never crash or lose text") {
+        // `****word****` with the caret between the last two asterisks crashed.
+        for source in ["****word****", "# ****a*b c**", "**a*b cb c****", "**b c`***b c**a", "***a***", "a***bc****"] {
+            let text = source as NSString
+            let letters = source.filter { $0 != "*" }
+            for kind in [Emphasis.Kind.strong, .emphasis] {
+                for start in 0...text.length {
+                    for end in start...text.length {
+                        guard let edit = Emphasis.toggle(kind, in: text, selection: NSRange(location: start, length: end - start)) else { continue }
+                        let result = text.replacingCharacters(in: edit.range, with: edit.replacement)
+                        if result.filter({ $0 != "*" }) != letters || NSMaxRange(edit.selection) > (result as NSString).length {
+                            check(false, "\(source) \(kind) \(start)..<\(end) gave \(result)")
+                        }
+                    }
+                }
+            }
+        }
+        check(true, "every caret and selection tried")
+    }
+
     // MARK: - Math lines
 
     suite("a line with a math result keeps its asterisks") {

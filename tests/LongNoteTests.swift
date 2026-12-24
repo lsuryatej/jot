@@ -45,6 +45,16 @@ func runLongNoteTests() {
         equal(mismatches, 0, "300 random edits, incremental always equals full")
     }
 
+    suite("an edit spanning two garbled lines finds the link in the second") {
+        // Found by the random test above, about once in 30,000 edits.
+        let first = "https://example.cohttps:example.net/a/b/c/"
+        let second = "/e/f/a/long/path/to/sohttps://exnet/a/b/c/d/e/fmething?x=1"
+        let text = first + "\n" + second + "\n"
+        let edit = NSRange(location: (first as NSString).length, length: 1)
+        equal(LinkShrink.updating([], in: text, editedRange: edit, delta: 1), lineByLineMatches(text), "same as line by line")
+        check(!lineByLineMatches(text).isEmpty, "and there is a link to find")
+    }
+
     suite("list and code mode read only the first line, with the old answers") {
         let long = "code\n" + String(repeating: "line of text\n", count: 5000)
         check(CodeBlock.isCodeMode(long, keyword: "code"), "code keyword first line")
