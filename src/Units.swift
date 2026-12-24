@@ -76,12 +76,17 @@ enum Units {
         canonical(raw) != nil
     }
 
+    /// By canonical name, so "seconds", "sec" and "s" are all time. Looking up
+    /// the raw spelling took "sec" for a currency and lost "kilometers".
+    private static func dimensionOf(_ raw: String) -> String? {
+        dimension[canonical(raw) ?? raw] ?? currencyDimension(raw)
+    }
+
     /// Two operands combine only when their units share a dimension, or when
     /// one side is dimensionless. Returns the unit the result should carry.
     static func reconcile(_ a: String?, _ b: String?) -> Result<String?, MathExpression.EvalError> {
         guard let a, let b else { return .success(a ?? b) }
-        guard let da = dimension[a] ?? currencyDimension(a),
-              let db = dimension[b] ?? currencyDimension(b)
+        guard let da = dimensionOf(a), let db = dimensionOf(b)
         else { return .success(a) } // an unrecognised tag is passed through, not fought over
 
         guard da == db else { return .failure(.incompatibleUnits(a, b)) }
@@ -142,9 +147,10 @@ enum Units {
     }
 
     static func convert(_ value: MathExpression.Value, to rawTarget: String) -> Result<MathExpression.Value, MathExpression.EvalError> {
-        guard let sourceUnit = value.unit else {
+        guard let rawSource = value.unit else {
             return .failure(.unknownUnit(rawTarget))
         }
+        let sourceUnit = canonical(rawSource) ?? rawSource
         guard let target = canonical(rawTarget) ?? (currencyDimension(rawTarget.lowercased()) != nil ? rawTarget.lowercased() : nil) else {
             return .failure(.unknownUnit(rawTarget))
         }
