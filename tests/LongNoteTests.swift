@@ -53,6 +53,7 @@ func runLongNoteTests() {
         let edit = NSRange(location: (first as NSString).length, length: 1)
         equal(LinkShrink.updating([], in: text, editedRange: edit, delta: 1), lineByLineMatches(text), "same as line by line")
         check(!lineByLineMatches(text).isEmpty, "and there is a link to find")
+        equal(LinkShrink.matches(in: text), lineByLineMatches(text), "and opening the note finds the same links")
     }
 
     suite("list and code mode read only the first line, with the old answers") {
