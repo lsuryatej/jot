@@ -943,8 +943,9 @@ final class SettingsManager: ObservableObject {
 
     /// Whether Settings offers the switch above. Off until two-way sync has
     /// been tried on throwaway notes in the real Notes app
-    /// (`tests/live/notes-trial.sh`): it writes to notes people care about,
-    /// and so far only a stand-in for Notes has seen it.
+    /// (`tests/live/notes-trial.sh`): it writes to notes people care about.
+    /// The trial of 2026-12-24 passed but for one check, where the trial's own
+    /// edit was at fault. That check has yet to be run again.
     static let offersTwoWaySync = false
 
     /// How long Jot has to have been hidden for the hotkey to open a new note.

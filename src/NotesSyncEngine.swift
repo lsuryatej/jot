@@ -413,7 +413,7 @@ enum NotesRefusal: String, Codable, Equatable {
         case .link: return "It has a link Jot would remove."
         case .table: return "It has a table Jot would remove."
         case .attachment: return "It has an attachment or picture that Jot did not put there."
-        case .tag: return "It has a tag, mention or drawing Jot would remove."
+        case .tag: return "It has a tag, mention, file or drawing Jot would remove."
         case .formatting: return "It has formatting made in Apple Notes, which Jot would remove."
         case .unreadable: return "Jot could not check what is in it."
         case .notStored: return "Apple Notes did not keep the text as Jot wrote it."

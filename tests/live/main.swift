@@ -132,8 +132,12 @@ func trial() async throws {
 
         print("\n2. Edits made in Notes")
         if let there {
-            let lines = NotesText.lines(there.text).map { "<div>\($0.raw.isEmpty ? "<br>" : AppleNotesSync.escape($0.raw))</div>" }
-            _ = try await library.write([.update(basis: there, html: lines.joined() + "<div>added in Notes</div>")], folderID: folderID)
+            // Typing a line in Notes leaves the others as they were, so they
+            // go back with their spaces held, and without the last line break.
+            var edited = there.text
+            while edited.hasSuffix("\n") { edited.removeLast() }
+            let html = AppleNotesSync.htmlBody(for: Note(text: edited + "\nadded in Notes"))
+            _ = try await library.write([.update(basis: there, html: html)], folderID: folderID)
             let pull = await sync()
             expect(pull.pulled == 1 && jot.notes[0].text == text + "\nadded in Jot\nadded in Notes", "come back, and only the new line", "\(pull)\n        \(jot.notes[0].text.debugDescription)")
             let stale = try await library.write([.update(basis: there, html: "<div>must not appear</div>")], folderID: folderID)

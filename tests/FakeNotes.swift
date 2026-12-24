@@ -103,10 +103,17 @@ final class FakeNotes: AppleNotesLibrary, @unchecked Sendable {
         }.joined()
     }
 
+    /// As the real one gave it in the trial of 2026-12-24: the spaces that
+    /// hold indentation read back as ordinary ones, and the text ends in a
+    /// line break.
+    private func plaintext(of note: Stored) -> String {
+        note.text.replacingOccurrences(of: "\u{00A0}", with: " ") + "\n"
+    }
+
     private func described(_ id: String) -> AppleNote? {
         guard let note = notes[id] else { return nil }
         return AppleNote(
-            id: id, modified: note.modified, text: note.locked ? "" : note.text, body: note.locked ? "" : body(of: note),
+            id: id, modified: note.modified, text: note.locked ? "" : plaintext(of: note), body: note.locked ? "" : body(of: note),
             locked: note.locked, shared: note.shared, attachments: note.locked ? nil : note.objects.filter { $0.kind != .tag }.map(\.id)
         )
     }
