@@ -6,7 +6,8 @@ import Foundation
 func runCommandLineTests() {
     let files = FileManager.default
     let noon = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
-    let today = JotCommand.day(of: noon)
+    let today = DailyNote.key(for: noon, calendar: .current)
+    let heading = DailyNote.text(for: noon, calendar: .current, locale: .current)
 
     /// Runs `jot` on the store in `base`. The override is set for every run and
     /// checked first, so that no mistake in here can reach real notes.
@@ -104,7 +105,7 @@ func runCommandLineTests() {
             equal(jot(base, "today").code, 1, "none yet, and asking does not make one")
             check(!files.fileExists(atPath: base.path + "/Notes"), "nothing written")
             _ = jot(base, "today", "first")
-            equal(texts(base), [dailyHeading(for: today, date: noon) + "\nfirst"], "made with its heading")
+            equal(texts(base), [heading + "first"], "made with its heading")
             equal(store(base).load().first?.daily, today, "and its date")
             var notes = store(base).load()
             notes[0].text = "Christmas Eve"
@@ -114,8 +115,6 @@ func runCommandLineTests() {
             _ = jot(base, "today", "next day", at: noon.addingTimeInterval(86_400))
             equal(texts(base).count, 2, "another day, another note")
         }
-        let newYear = ISO8601DateFormatter().date(from: "2026-12-31T20:00:00Z")!
-        equal(JotCommand.day(of: newYear, in: TimeZone(identifier: "Asia/Kolkata")!), "2027-01-01", "the day where the Mac is")
     }
 
     // MARK: - When not to touch anything
@@ -180,7 +179,7 @@ func runCommandLineTests() {
             _ = jot(base, "add", "one", "from jot")
             _ = jot(base, "today", "from jot")
             app.checkForExternalChanges()
-            equal(app.notes.map(\.text), ["one\nfrom jot", "two", dailyHeading(for: today, date: noon) + "\nfrom jot"], "all of it")
+            equal(app.notes.map(\.text), ["one\nfrom jot", "two", heading + "from jot"], "all of it")
             equal(app.notes.last?.daily, today, "the day too")
 
             app.currentIndex = 1
@@ -190,6 +189,23 @@ func runCommandLineTests() {
             equal(Set(app.notes.map(\.text)).intersection(["two\nfrom jot", "two, being typed"]).count, 2, "both, when both changed one note")
             equal(app.currentText, "two, being typed", "with what is being typed still on screen")
             equal(texts(base), app.notes.map(\.text), "and on disk")
+        }
+    }
+
+    suite("jot today, with today's note already open in the app") {
+        withScratchFolder { base in
+            _ = store(base).save([Note(text: "one")])
+            let app = NotesManager(store: store(base), saveDebounce: 60, reminderScheduler: SpyReminderScheduler())
+            app.openDailyNote(on: noon)
+            _ = jot(base, "today", "from jot")
+            app.checkForExternalChanges()
+            app.flush()
+            check(app.notes.contains { $0.text.hasSuffix("from jot") }, "the app has what the tool wrote")
+            app.currentIndex = 0
+            app.flush()
+            equal(store(base).load().filter { $0.daily == today }.map(\.text), [heading + "from jot"], "which stays today's note, since the app's was untouched")
+            _ = jot(base, "today", "more")
+            equal(texts(base).count, 2, "so the next line goes there too")
         }
     }
 
@@ -279,6 +295,18 @@ func runCommandLineTests() {
             equal(target(bin.appendingPathComponent("other")), "/usr/bin/true", "or touched")
             check((try? link().install(at: base.path + "/none/jot")) == nil, "a folder that is not there is not made")
             check((try? link(from: URL(fileURLWithPath: "/private/var/AppTranslocation/1/Jot.app/Contents/Helpers/jot")).install(at: bin.path)) == nil, "nothing that is gone tomorrow")
+
+            equal(jot(base, "install-cli", bin.path + "/taken").code, 64, "the command says which kind of mistake it was")
+            chmod(bin.path, 0o500)
+            equal(jot(base, "install-cli", bin.path + "/new").code, 74, "and when the folder would not take it")
+            chmod(bin.path, 0o700)
+
+            let app = base.appendingPathComponent("Built/Jot.app"), helpers = app.appendingPathComponent("Contents/Helpers")
+            try! files.createDirectory(at: helpers, withIntermediateDirectories: true)
+            check(Bundle(url: app).map { CommandLink.inApp($0) == nil } == true, "an app without the tool offers nothing")
+            overwrite(helpers.appendingPathComponent("jot"), "")
+            chmod(helpers.path + "/jot", 0o755)
+            equal(Bundle(url: app).flatMap { CommandLink.inApp($0) }?.executable.path, helpers.path + "/jot", "one with it links to its own")
 
             let own = base.path + "/.local/bin"
             let advice = try! link(["/usr/bin", own]).install(at: nil)

@@ -60,6 +60,7 @@ FILES=(
     src/NoteLibrary.swift
     src/FolderWatcher.swift
     src/NoteStore.swift
+    src/CommandLink.swift
     src/Trash.swift
     src/ClipboardCollector.swift
     src/URLCommand.swift
@@ -69,10 +70,15 @@ FILES=(
     src/ExtensionHost.swift
     src/ReminderDirective.swift
     src/ReminderScheduler.swift
+    src/PinnedNotes.swift
+    src/DailyNote.swift
+    src/FreshNote.swift
     src/NotesManager.swift
     src/TextStatistics.swift
     src/Checklist.swift
     src/CodeBlock.swift
+    src/CodeFence.swift
+    src/CodeHighlighter.swift
     src/OrderedList.swift
     src/ListMove.swift
     src/KeyCombo.swift
@@ -82,6 +88,23 @@ FILES=(
     src/Celebration.swift
     src/Motion.swift
     src/EdgeReveal.swift
+    src/SwipeNavigation.swift
+    src/TextHeightBackgroundLayoutManager.swift
+    src/ChecklistTextView.swift
+    src/EditorFormatting.swift
+    src/EditorInput.swift
+    src/EditorCodeBlocks.swift
+    src/EditorFences.swift
+    src/EditorLists.swift
+    src/EditorMouse.swift
+    src/EditorDrawing.swift
+    src/EditorCurrentLine.swift
+    src/EditorImages.swift
+    src/EditorImageEditing.swift
+    src/EditorMath.swift
+    src/EditorLinks.swift
+    src/EditorFolding.swift
+    src/EditorStyling.swift
     src/PlainTextEditor.swift
     src/EditorAccessibility.swift
     src/EdgeStackView.swift
@@ -95,6 +118,8 @@ FILES=(
     src/CommandPalette.swift
     src/CommandPaletteCatalogue.swift
     src/CommandPaletteView.swift
+    src/MenuCommands.swift
+    src/NotesFolderPanel.swift
     tests/NotesManagerTests.swift
     tests/ReminderDirectiveTests.swift
     tests/ResizableCardTests.swift
@@ -113,6 +138,8 @@ FILES=(
     tests/EmphasisWiringTests.swift
     tests/PerNoteFontTests.swift
     tests/CodeBlockTests.swift
+    tests/CodeFenceTests.swift
+    tests/MathCopyTests.swift
     tests/CoverageGapTests.swift
     tests/FoldedMarkerLayoutTests.swift
     tests/FormattingShortcutTests.swift
@@ -159,9 +186,12 @@ FILES=(
     tests/NoteStorageTests.swift
     tests/FakeNotes.swift
     tests/AppleNotesSyncTests.swift
+    tests/PinnedNotesTests.swift
+    tests/DailyNoteTests.swift
+    tests/FreshNoteTests.swift
+    tests/SyncEditTests.swift
     cli/NotesFolder.swift
     cli/Commands.swift
-    cli/CommandLink.swift
     tests/CommandLineTests.swift
     src/WhatsNew.swift
     tests/main.swift

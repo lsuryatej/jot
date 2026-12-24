@@ -507,6 +507,7 @@ struct SettingsPaneView: View {
             }
 
             Section("App") {
+                ShortcutRow(action: "Command palette", combo: "⌘K")
                 ShortcutRow(action: "Settings", combo: "⌘,")
                 ShortcutRow(action: "Hide Jot", combo: "⌘H")
                 ShortcutRow(action: "Quit", combo: "⌘Q")
@@ -552,6 +553,30 @@ struct SettingsPaneView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            Section("Notes Folder") {
+                if let folder = notesManager.notesFolder {
+                    LabeledContent("Location") {
+                        Text((folder.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(folder.path)
+                    }
+                }
+                HStack {
+                    Button("Move Notes Folder…") { NotesFolderPanel.move(notesManager) }
+                        .disabled(notesManager.notesFolder == nil)
+                    Button("Locate…") { NotesFolderPanel.locate(notesManager) }
+                    Button("Show in Finder") {
+                        if let folder = notesManager.notesFolder { NSWorkspace.shared.open(folder) }
+                    }
+                    .disabled(notesManager.notesFolder == nil)
+                }
+                Text("Each note is a Markdown file you can open in any editor. Changes made there show up in Jot.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Recently Deleted") {

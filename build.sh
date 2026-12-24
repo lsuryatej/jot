@@ -46,6 +46,8 @@ cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
     cli/*.swift \
     src/Note.swift \
     src/NoteContext.swift \
+    src/DailyNote.swift \
+    src/CommandLink.swift \
     src/Headings.swift \
     src/ImageReference.swift \
     src/NoteExporter.swift \

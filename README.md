@@ -107,14 +107,14 @@ elsewhere.
 Return on an empty bullet ends the list instead of stacking markers. Only `-`
 counts: `*` and `+` are already spent on emphasis and math.
 
-**Ordered lists.** Type `1.` or `a.` or `iv.` at the start of a line,
-anywhere in any note, and it's a list item. Return continues it, `2.`, then
-`3.`, or `b.`, or `iii.`, case preserved, and Return on an empty item ends
-the list. Markers render bold beside their text. The file keeps exactly what
+**Ordered lists.** Type `1.` at the start of a line, anywhere in any note,
+and it's a list item. Return continues it, `2.`, then `3.`, and Return on an
+empty item ends the list. Only numbers count: `a.` and `iv.` are ordinary
+text. Markers render bold beside their text. The file keeps exactly what
 you typed; nothing is renumbered behind your back. The one exception is
 moving an item: a list numbered in sequence is renumbered to stay in order.
 
-![Numbered, lettered, and roman-numeral lists in the same note](docs/screenshots/ordered-lists.png)
+![Numbered lists in a note](docs/screenshots/ordered-lists.png)
 
 **Code notes.** Type `code` alone on the first line and the whole note
 renders as monospaced code. Everything this app normally reads out of your
@@ -123,6 +123,13 @@ highlights, no shrunk links, no math results, no timers or reminders. `==` is
 an operator again, `# ` is a comment, and Tab inserts a tab. **Cmd+C** with
 nothing selected copies the whole block, keyword line excluded, so you can
 put the caret anywhere in it and paste the code straight out.
+
+**Code blocks.** Put code between two lines of three backticks (or `~~~`),
+anywhere in a note. It turns monospaced, nothing in it is read as Markdown,
+math or a list, and Tab types a tab. Name a language after the first
+backticks (`swift`, `js`, `python`, `json`, `html`, `css`, `sh`, `sql`, `go`,
+`rust`, `c`, `java`, `kotlin`, `ruby`, `yaml`) to colour its keywords, strings,
+numbers and comments. Until the closing line is there, it is ordinary text.
 
 **Keywords.** `list`, `code`, `timer`, `pomodoro`, and `remind` are all
 configurable in Settings → Notes & Timers. `list` and `code` only count when
@@ -190,6 +197,7 @@ budget * 1.2          → 6000
 
 A recursive-descent parser evaluates the whole note top to bottom on every
 keystroke. Results are drawn in the right margin and never touch the text.
+Click one to copy it.
 
 - **Operators:** `+ - * / ^` and parentheses, plus the words `plus` and
   `minus`. Numbers can carry thousands separators (`1,240.50`).
@@ -518,6 +526,7 @@ and Quit.
   result on the caret's line changes and your typing pauses, VoiceOver
   announces it ("equals 48"). Only the caret's line, so editing a variable
   doesn't read out every line below it.
+- On a line with a result, the actions menu (VO-Cmd-Space) can copy it.
 - A **Results** rotor (VO-U, then arrow to Results) steps through every line
   with a result, reading "line 4 equals 48" and moving the VoiceOver cursor
   there. Type in the rotor to filter by value.

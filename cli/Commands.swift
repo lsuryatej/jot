@@ -1,11 +1,5 @@
 import Foundation
 
-/// The heading a new daily note starts with. The app writes the same one, so
-/// this is the only place that knows it.
-func dailyHeading(for day: String, date: Date) -> String {
-    "# \(day)"
-}
-
 /// The `jot` command: arguments and input in, text and an exit code out. The
 /// process itself (standard input, the terminal, exiting) is in `main.swift`,
 /// so that the tests can call this.
@@ -26,6 +20,8 @@ struct JotCommand {
 
     var folder: NotesFolder
     var now = Date()
+    var calendar = Calendar.current
+    var locale = Locale.current
     /// Columns when a person is reading, nil when another program is.
     var width: Int?
     var readInput: (Input) -> Data?
@@ -95,7 +91,7 @@ struct JotCommand {
 
     private func today(_ arguments: [String]) throws -> Result {
         let (json, words) = try Self.options(before: arguments)
-        let day = Self.day(of: now)
+        let day = DailyNote.key(for: now, calendar: calendar)
         var text: String?
         if !words.isEmpty {
             text = try self.text(words, usage: "jot today [text]")
@@ -117,7 +113,7 @@ struct JotCommand {
                 return notes[at]
             }
             isNew = true
-            let note = Note(text: Self.appending(text, to: dailyHeading(for: day, date: now)), daily: day)
+            let note = Note(text: Self.appending(text, to: DailyNote.text(for: now, calendar: calendar, locale: locale)), daily: day)
             notes.append(note)
             return note
         }
@@ -194,6 +190,17 @@ struct JotCommand {
         guard let width else { return fields.joined(separator: "\t") + "\n" }
         let text = fields.joined(separator: "  ")
         return (text.count > width ? text.prefix(max(width - 1, 1)) + "…" : text) + "\n"
+    }
+
+    private func install(_ arguments: [String]) throws -> Result {
+        guard arguments.count < 2, arguments.first?.hasPrefix("-") != true else {
+            throw Self.usage("jot install-cli [folder, or folder/name]")
+        }
+        do {
+            return Result(output: try link.install(at: arguments.first))
+        } catch let problem as CommandLink.Problem {
+            throw Failure(problem.isWriteFailure ? .notSaved : .usage, problem.message)
+        }
     }
 
     // MARK: - Which note
@@ -328,14 +335,6 @@ struct JotCommand {
         String(String.UnicodeScalarView(text.unicodeScalars.map {
             CharacterSet.controlCharacters.contains($0) && $0 != "\u{200D}" || CharacterSet.newlines.contains($0) ? " " : $0
         }))
-    }
-
-    /// `yyyy-MM-dd` in the Gregorian calendar, whichever one the Mac is set to.
-    static func day(of date: Date, in zone: TimeZone = .current) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
     static let help = """

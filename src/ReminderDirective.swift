@@ -95,6 +95,8 @@ extension ReminderDirective {
         let effectiveKeyword = keyword.isEmpty ? "remind" : keyword
         guard let regex = lineRegex(keyword: effectiveKeyword) else { return [] }
 
+        // Fenced code is something to read, not an instruction to Jot.
+        let text = CodeFence.masked(text)
         let ns = text as NSString
         var results: [ReminderDirective] = []
         var seenSources = Set<String>()

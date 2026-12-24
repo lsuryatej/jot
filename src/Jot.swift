@@ -5,12 +5,12 @@ import UserNotifications
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, UNUserNotificationCenterDelegate {
-    private let settings = SettingsManager.shared
+    let settings = SettingsManager.shared
 
     /// One model shared by every container. The panel and the popover are
     /// separate hosting views, so a per-view @StateObject would give each its
     /// own note list and let the two drift apart.
-    private let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
+    let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
 
     private let hotKey = HotKeyController()
     private let appleNotes = AppleNotesSync()
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// each, so following every debounced save would be far too chatty.
     private var pendingSync: DispatchWorkItem?
 
-    private var panel: FloatingPanel!
+    var panel: FloatingPanel!
     private var statusItem: NSStatusItem?
     private var settingsWindowController: SettingsWindowController?
     /// One strip per open stretch of the chosen edge, across every display.
@@ -40,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// @Published sink fires once on subscribe, which would otherwise tear the
     /// interface down and rebuild it immediately after launch.
     private var appliedMode: DisplayMode?
-    private var integrations: AppIntegrations?
+    var integrations: AppIntegrations?
+    private(set) lazy var paletteRecents = PaletteRecents(defaults: settings.defaults)
     private var cancellables: Set<AnyCancellable> = []
 
     // MARK: - Lifecycle
@@ -70,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             newNoteAction: #selector(newNoteFromMenu),
             deleteNoteAction: #selector(deleteNoteFromMenu(_:)),
             globalSearchAction: #selector(requestGlobalSearch),
+            commandPaletteAction: #selector(requestCommandPalette(_:)),
             moveNoteUpAction: #selector(moveNoteUp(_:)),
             moveNoteDownAction: #selector(moveNoteDown(_:)),
             nextNoteAction: #selector(nextNote(_:)),
@@ -118,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             whatsNew.map(WhatsNewWindowController.show)
         }
+        notesManager.watchNotesFolder()
         for url in pendingURLs { integrations.handle(url) }
         pendingURLs = []
 
@@ -176,6 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // yesterday's exchange rates until the next relaunch.
         CurrencyRates.refreshIfNeeded(fetchesLive: settings.fetchesLiveCurrencyRates)
         UpdateChecker.check(enabled: settings.checksForUpdates)
+        // The watcher covers changes as they happen; this covers a disk that
+        // came back, or a sync client that worked while Jot was behind it.
+        notesManager.checkForExternalChanges()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -299,6 +305,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.notesManager.codeKeywordDidChange(to: self.settings.effectiveCodeKeyword)
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .jotRequestCommandPalette)
+            .sink { [weak self] _ in self?.requestCommandPalette(nil) }
+            .store(in: &cancellables)
+
+        // Notes carry no dates, so this is the palette's only record of which
+        // were recent.
+        notesManager.$currentIndex
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, let id = self.notesManager.currentNoteID else { return }
+                self.paletteRecents.noteShown(id)
             }
             .store(in: &cancellables)
 
@@ -441,7 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return index
     }
 
-    private var focusedCardNoteID: UUID? {
+    var focusedCardNoteID: UUID? {
         (panel?.firstResponder as? ChecklistTextView)?.noteID
     }
 
@@ -620,7 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// A sidebar sliding away is already hidden as far as every command is
     /// concerned: the hide was asked for, so the next toggle means show and
     /// reverses the slide rather than being swallowed by it.
-    private var isInterfaceVisible: Bool {
+    var isInterfaceVisible: Bool {
         guard let panel, panel.isVisible else { return false }
         return edgeReveal.phase != .concealing
     }
@@ -673,7 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func showInterface() {
+    func showInterface() {
         if settings.displayMode.isEdgeDocked {
             // Already out, focus elsewhere: hand it the keyboard rather than
             // sliding it in from off screen a second time. Same distinction

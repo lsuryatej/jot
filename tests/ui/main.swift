@@ -24,6 +24,7 @@ MainActor.assumeIsolated {
 }
 
 runSettingsWindowTests()
+runCommandPaletteUITests()
 runHeaderDispatchTests()
 runFindBarPasteTests()
 runUndoAcrossNoteSwitchTests()

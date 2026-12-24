@@ -273,7 +273,7 @@ extension CommandPalette {
     }
 }
 
-private extension PaletteCommand {
+extension PaletteCommand {
     func isCalled(_ menuTitle: String) -> Bool {
         menuTitles.contains { name in
             name.hasSuffix("*") ? menuTitle.hasPrefix(name.dropLast()) : name == menuTitle
