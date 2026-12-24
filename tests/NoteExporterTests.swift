@@ -41,8 +41,9 @@ func runNoteExporterTests() {
               String(repeating: "x", count: 80) + ".md", "names are capped at 80 characters")
         let flags = String(repeating: "\u{1F1EF}\u{1F1F5}", count: 90)
         let flagName = NoteExporter.fileName(for: Note(text: flags), taken: none)
-        equal(flagName, String(repeating: "\u{1F1EF}\u{1F1F5}", count: 80) + ".md",
-              "the cap counts graphemes and never splits one")
+        // 8 bytes a flag. 80 of them would be a name no Mac can create.
+        equal(flagName, String(repeating: "\u{1F1EF}\u{1F1F5}", count: 25) + ".md",
+              "the cap counts bytes too and never splits a character")
 
         equal(NoteExporter.fileName(for: Note(text: "Todo"), taken: ["todo.md"]),
               "Todo 2.md", "taken names compare case-insensitively")
