@@ -80,6 +80,10 @@ FILES=(
     src/MainMenu.swift
     src/UndoRouter.swift
     src/EditorContextMenu.swift
+    src/AppIntegrations.swift
+    src/CommandPalette.swift
+    src/CommandPaletteCatalogue.swift
+    src/CommandPaletteView.swift
     tests/NotesManagerTests.swift
     tests/ReminderDirectiveTests.swift
     tests/ResizableCardTests.swift
@@ -137,6 +141,7 @@ FILES=(
     tests/WhatsNewTests.swift
     tests/ReviewFixTests.swift
     tests/ContextNotesTests.swift
+    tests/CommandPaletteTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
