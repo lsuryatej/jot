@@ -5,6 +5,7 @@ import JavaScriptCore
 // which explains what it does. It uses Jot's own sync code on its own folder,
 // and never touches a note it did not make.
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let trialFolder = "Jot Sync Trial"
 let rehearsing = CommandLine.arguments.contains("--rehearse")
 let clock = FakeClock()
@@ -179,18 +180,27 @@ func trial() async throws {
 
         if !rehearsing {
             print("\n6. By hand, because scripts cannot make these. In Notes, in the folder \"\(trialFolder)\":")
-            for (name, step) in [
+            let steps = [
                 ("checklist", "add a checklist with one ticked item"),
                 ("hand link", "type \"click here\", select it and give it a link (Cmd+K)"),
                 ("tag", "type #trial and a space"),
                 ("file", "drag any small file in"),
                 ("drawing", "add a drawing or sketch, from an iPhone if you like"),
-            ] {
+            ]
+            for (name, step) in steps {
                 try await make("<div>Trial \(name)</div><div><br></div>")
-                print("\n  Open \"Trial \(name)\" and \(step).\n  Then press Return here, or type s and Return to skip: ", terminator: "")
-                if readLine() == "s" { continue }
-                await pause(2)
+                print("  Open \"Trial \(name)\" and \(step).")
+            }
+            print("  Leave out any you like. Then press Return here.")
+            fflush(stdout)
+            _ = readLine()
+            await pause(2)
+            for (name, _) in steps {
                 let note = try await find("Trial \(name)")
+                if let note, note.attachments == [], NotesText.lines(note.text).filter({ !$0.raw.isEmpty }).count < 2 {
+                    print("  skipped  \(name): nothing was added")
+                    continue
+                }
                 let reason = note.flatMap { NotesGuard.refusal(for: $0, written: nil, ownImages: { [] }) }
                 expect(reason != nil, "\(name): \(reason.map { "refused, \($0.rawValue)" } ?? "NOT DETECTED")", show(note))
             }

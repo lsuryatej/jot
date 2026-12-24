@@ -29,11 +29,15 @@ for DEVELOPER_DIR in "/Applications/Xcode-beta.app/Contents/Developer" "/Applica
     "$HOME/Downloads/Xcode-beta.app/Contents/Developer"; do
     [ -x "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ] && break
 done
+# The same sources test.sh compiles, so this cannot fall behind them.
+SOURCES=()
+while IFS= read -r file; do SOURCES+=("$ROOT/$file"); done \
+    < <(sed -n '/^FILES=(/,/^)/p' "$ROOT/test.sh" | grep -oE 'src/[A-Za-z]+\.swift')
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" \
     -sdk "$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" -target arm64-apple-macos14.0 \
-    "$ROOT"/src/{NotesSyncEngine,AppleNotesLibrary,AppleNotesSync,Note,NoteContext,Headings,Attachments,NoteStore}.swift \
+    "${SOURCES[@]}" \
     "$ROOT"/tests/FakeNotes.swift "$ROOT"/tests/live/main.swift -o "$OUT/trial"
 "$OUT/trial" "$1"
