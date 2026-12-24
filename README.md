@@ -194,6 +194,7 @@ budget * 1.2          → 6000
 
 A recursive-descent parser evaluates the whole note top to bottom on every
 keystroke. Results are drawn in the right margin and never touch the text.
+Click one to copy it.
 
 - **Operators:** `+ - * / ^` and parentheses, plus the words `plus` and
   `minus`. Numbers can carry thousands separators (`1,240.50`).
@@ -522,6 +523,7 @@ and Quit.
   result on the caret's line changes and your typing pauses, VoiceOver
   announces it ("equals 48"). Only the caret's line, so editing a variable
   doesn't read out every line below it.
+- On a line with a result, the actions menu (VO-Cmd-Space) can copy it.
 - A **Results** rotor (VO-U, then arrow to Results) steps through every line
   with a result, reading "line 4 equals 48" and moving the VoiceOver cursor
   there. Type in the rotor to filter by value.

@@ -115,6 +115,7 @@ FILES=(
     tests/PerNoteFontTests.swift
     tests/CodeBlockTests.swift
     tests/CodeFenceTests.swift
+    tests/MathCopyTests.swift
     tests/CoverageGapTests.swift
     tests/FoldedMarkerLayoutTests.swift
     tests/FormattingShortcutTests.swift

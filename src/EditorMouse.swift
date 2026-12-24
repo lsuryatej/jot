@@ -5,6 +5,12 @@ extension ChecklistTextView {
     // MARK: - Clicking the box
 
     override func mouseDown(with event: NSEvent) {
+        // The rest of a double-click on a result would select a word in the
+        // line beside it.
+        if event.clickCount > 1, event.modifierFlags.shortcutModifiers.isEmpty,
+           mathResult(at: convert(event.locationInWindow, from: nil)) != nil {
+            return
+        }
         guard event.clickCount == 1, (string as NSString).length > 0 else {
             super.mouseDown(with: event)
             return
@@ -42,9 +48,12 @@ extension ChecklistTextView {
     /// that entirely, rather than fighting it.
     ///
     /// `modifiers` comes from the click event itself rather than the live
-    /// `NSEvent.modifierFlags`, so a test can say whether Cmd was down.
+    /// `NSEvent.modifierFlags`, so a test can say whether Cmd was down, and
+    /// `pasteboard` is a parameter so it need not touch the real clipboard.
     @discardableResult
-    func handleSpecialClick(at point: NSPoint, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+    func handleSpecialClick(
+        at point: NSPoint, modifiers: NSEvent.ModifierFlags = [], pasteboard: NSPasteboard = .general
+    ) -> Bool {
         if let placed = imageForResize(at: point) {
             beginResize(placed, from: point)
             return true
@@ -52,10 +61,17 @@ extension ChecklistTextView {
 
         // A currency hint says the sum was skipped because of a setting, so
         // clicking it goes to the setting rather than placing a caret in the
-        // margin, where there is no text to edit anyway.
-        if mathHintRects.contains(where: { $0.insetBy(dx: -4, dy: -2).contains(point) }) {
-            NotificationCenter.default.post(name: .jotRequestPrivacySettings, object: nil)
-            return true
+        // margin, where there is no text to edit anyway. Clicking an answer
+        // copies it; Shift+click still extends the selection.
+        if let result = mathResult(at: point) {
+            if result.isHint {
+                NotificationCenter.default.post(name: .jotRequestPrivacySettings, object: nil)
+                return true
+            }
+            if modifiers.shortcutModifiers.isEmpty {
+                copyMathResult(result.text, onLineAt: result.lineRange.location, to: pasteboard)
+                return true
+            }
         }
 
         // Cmd+click opens, the Zed / VS Code convention. Any link counts, not
@@ -114,7 +130,20 @@ extension ChecklistTextView {
             showsMarkerCursor = true
             return
         }
+        if wantsHandCursor(at: point, modifiers: event.modifierFlags) {
+            NSCursor.pointingHand.set()
+            showsLinkCursor = true
+            return
+        }
         super.cursorUpdate(with: event)
+    }
+
+    /// Over a link that Cmd+click would open, or a math result that a click
+    /// would copy.
+    func wantsHandCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> Bool {
+        if wantsLinkCursor(at: point, modifiers: modifiers) { return true }
+        guard let result = mathResult(at: point) else { return false }
+        return result.isHint || modifiers.shortcutModifiers.isEmpty
     }
 
     /// NSTextView's own tracking only reports what it needs for the I-beam,
@@ -159,7 +188,7 @@ extension ChecklistTextView {
     }
 
     private func updateLinkCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) {
-        if wantsLinkCursor(at: point, modifiers: modifiers) {
+        if wantsHandCursor(at: point, modifiers: modifiers) {
             NSCursor.pointingHand.set()
             showsLinkCursor = true
             showsResizeCursor = false

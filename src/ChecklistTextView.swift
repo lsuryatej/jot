@@ -311,9 +311,10 @@ final class ChecklistTextView: NSTextView {
     /// drawn muted rather than in the accent colour, and it is clickable.
     var mathResults: [(lineRange: NSRange, text: String, isHint: Bool)] = []
 
-    /// Where each hint was last drawn, for hit-testing a click on it. Rebuilt
-    /// on every draw, since the text under it moves as the note is edited.
-    var mathHintRects: [NSRect] = []
+    /// Start of the line whose result was just copied, while "Copied" shows
+    /// in its place, and what ends that. See `copyMathResult`.
+    var copiedMathLine: Int?
+    var copiedMathReset: DispatchWorkItem?
 
     /// Speaks the caret line's result to VoiceOver when it changes, since the
     /// results are only ever drawn. See EditorAccessibility.swift.

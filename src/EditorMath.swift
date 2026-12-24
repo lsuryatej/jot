@@ -35,6 +35,8 @@ extension ChecklistTextView {
     func recomputeMathResults(reusingCache: Bool = false) {
         defer { mathSpeech.resultsUpdated(spokenMathResults) }
         if !reusingCache { mathCache = nil }
+        // Lines may have moved, and the number may be a new one.
+        copiedMathLine = nil
         // Math results are a parse of the text, so they stay out of a code
         // block like every other parser.
         guard !isCodeMode else { mathResults = []; return }
@@ -56,40 +58,46 @@ extension ChecklistTextView {
         mathResults = results
     }
 
-    func drawMathResults(in dirtyRect: NSRect) {
-        mathHintRects = []
-        guard let layoutManager, let textContainer, !mathResults.isEmpty else { return }
-        let font = NSFont.monospacedSystemFont(ofSize: max(10, baseFont.pointSize - 1), weight: .medium)
-        let resultAttributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: ink.accent,
-        ]
-        // A hint is not an answer, so it does not get the accent the answers
-        // use. Muted, it reads as an aside rather than as a result.
-        let hintAttributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: ink.secondary,
-        ]
+    // MARK: - In the margin
 
-        // Results on screen only: see `visibleCharacterRange`. The visible
-        // rect, not `dirtyRect`, because `mathHintRects` is also what clicks
-        // are hit-tested against and must cover every hint the user can see.
+    /// One result as it is drawn: what it says and where.
+    struct PlacedMathResult {
+        let lineRange: NSRange
+        /// The result itself, even while "Copied" is drawn in its place.
+        let text: String
+        let isHint: Bool
+        let label: String
+        let rect: NSRect
+    }
+
+    private func mathAttributes(muted: Bool) -> [NSAttributedString.Key: Any] {
+        [
+            .font: NSFont.monospacedSystemFont(ofSize: max(10, baseFont.pointSize - 1), weight: .medium),
+            // A hint is not an answer, so it does not get the accent the
+            // answers use. Muted, it reads as an aside rather than a result.
+            .foregroundColor: muted ? ink.secondary : ink.accent,
+        ]
+    }
+
+    /// The results on screen and their places: see `visibleCharacterRange`.
+    ///
+    /// Drawing and clicking both ask here. Clicks used to be tested against
+    /// what the last draw had recorded, but a draw may cover only part of the
+    /// view (a blinking caret), and would forget the rest.
+    func placedMathResults() -> [PlacedMathResult] {
+        guard let layoutManager, let textContainer, !mathResults.isEmpty else { return [] }
         let visible = visibleCharacterRange()
-        for (lineRange, text, isHint) in mathResults {
-            guard NSIntersectionRange(lineRange, visible).length > 0 else { continue }
-            let attributes = isHint ? hintAttributes : resultAttributes
+        let attributes = mathAttributes(muted: false)
+        return mathResults.compactMap { lineRange, text, isHint in
+            guard NSIntersectionRange(lineRange, visible).length > 0 else { return nil }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { continue }
-            let fragment = layoutManager.lineFragmentUsedRect(
-                forGlyphAt: glyphRange.location,
-                effectiveRange: nil
-            )
-            var lineRect = fragment
+            guard glyphRange.length > 0 else { return nil }
+            var lineRect = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
             lineRect.origin.x += textContainerInset.width
             lineRect.origin.y += textContainerInset.height
-            guard lineRect.intersects(dirtyRect) else { continue }
 
-            let size = (text as NSString).size(withAttributes: attributes)
+            let label = copiedMathLine == lineRange.location ? "Copied" : text
+            let size = (label as NSString).size(withAttributes: attributes)
             // Right-aligned in the margin, never overlapping the text itself
             // even on a long line — it simply sits past the end of it.
             //
@@ -100,9 +108,50 @@ extension ChecklistTextView {
             let textEnd = lineRect.minX + layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer).width
             let rightEdge = textContainer.size.width + textContainerInset.width
             let x = Self.mathResultX(textEnd: textEnd, resultWidth: size.width, containerRight: rightEdge)
-            let drawRect = NSRect(x: x, y: lineRect.minY + (lineRect.height - size.height) / 2, width: size.width, height: size.height)
-            (text as NSString).draw(in: drawRect, withAttributes: attributes)
-            if isHint { mathHintRects.append(drawRect) }
+            return PlacedMathResult(
+                lineRange: lineRange, text: text, isHint: isHint, label: label,
+                rect: NSRect(x: x, y: lineRect.minY + (lineRect.height - size.height) / 2, width: size.width, height: size.height)
+            )
         }
     }
+
+    func drawMathResults(in dirtyRect: NSRect) {
+        for result in placedMathResults() where result.rect.intersects(dirtyRect) {
+            let isMuted = result.isHint || copiedMathLine == result.lineRange.location
+            (result.label as NSString).draw(in: result.rect, withAttributes: mathAttributes(muted: isMuted))
+        }
+    }
+
+    /// The result or hint under `point`, with a little room around it: the
+    /// text is small.
+    func mathResult(at point: NSPoint) -> PlacedMathResult? {
+        placedMathResults().first { $0.rect.insetBy(dx: -4, dy: -2).contains(point) }
+    }
+
+    // MARK: - Copying
+
+    /// Copies a result exactly as it is shown, and says "Copied" where it was
+    /// for a moment. The words change in one step, with nothing moving or
+    /// fading, so there is nothing for Reduce Motion to turn off.
+    ///
+    /// Takes the pasteboard so a test can hand it a private one.
+    func copyMathResult(_ text: String, onLineAt lineStart: Int, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        Self.didWritePasteboard?(pasteboard)
+
+        copiedMathLine = lineStart
+        needsDisplay = true
+        copiedMathReset?.cancel()
+        let reset = DispatchWorkItem { [weak self] in
+            self?.copiedMathLine = nil
+            self?.needsDisplay = true
+        }
+        copiedMathReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.copiedMathDuration, execute: reset)
+
+        if VoiceOver.isRunning { mathSpeech.post("Copied \(text)") }
+    }
+
+    static let copiedMathDuration: TimeInterval = 1.2
 }
