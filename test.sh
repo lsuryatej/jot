@@ -39,6 +39,8 @@ FILES=(
     src/GlobalSearchView.swift
     src/LinkShrink.swift
     src/Attachments.swift
+    src/NotesSyncEngine.swift
+    src/AppleNotesLibrary.swift
     src/AppleNotesSync.swift
     src/TextRecognition.swift
     src/Units.swift
@@ -133,6 +135,8 @@ FILES=(
     tests/BackupRestoreTests.swift
     tests/WhatsNewTests.swift
     tests/ReviewFixTests.swift
+    tests/FakeNotes.swift
+    tests/AppleNotesSyncTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
