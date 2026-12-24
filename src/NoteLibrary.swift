@@ -1020,19 +1020,37 @@ final class NoteLibrary {
         }
     }
 
-    /// Keeps the app and the command-line tool from working on one folder at
-    /// the same moment. The lock is in the temporary directory, not the notes
-    /// folder, where it would be synced. After two seconds the work goes ahead
-    /// anyway: every write checks for itself, and a stuck process must not
-    /// stop notes from being saved.
+    /// Every call that reads or writes holds the folder's lock. After two
+    /// seconds the work goes ahead anyway: every write checks for itself, and
+    /// a stuck process must not stop notes from being saved.
     private func withLock<T>(_ body: () -> T) -> T {
-        let key = Self.hash(Data(folder.standardizedFileURL.path.utf8)).prefix(16)
-        let path = NSTemporaryDirectory() + "jot-\(key).lock"
-        let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return body() }
+        Self.exclusively(folder) { _ in body() }
+    }
+
+    /// Keeps the app and the command-line tool from working on one folder at
+    /// the same moment. Everything called from `body` shares its lock, so that
+    /// a load, a change and a save can be one step. `body` is told whether the
+    /// lock was had within two seconds, and can refuse to go on without it.
+    ///
+    /// The lock is in the temporary directory, not the notes folder, where it
+    /// would be synced.
+    static func exclusively<T>(_ folder: URL, _ body: (_ isLocked: Bool) throws -> T) rethrows -> T {
+        let key = "jot-\(hash(Data(folder.resolvingSymlinksInPath().path.utf8)).prefix(16))"
+        let held = Thread.current.threadDictionary
+        // A second flock from here would wait for the first.
+        if held[key] != nil { return try body(true) }
+        let descriptor = open(NSTemporaryDirectory() + "\(key).lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return try body(false) }
         defer { close(descriptor) }
-        for _ in 0..<200 where flock(descriptor, LOCK_EX | LOCK_NB) != 0 { usleep(10_000) }
-        return body()
+        var isLocked = false
+        for _ in 0..<200 {
+            isLocked = flock(descriptor, LOCK_EX | LOCK_NB) == 0
+            if isLocked { break }
+            usleep(10_000)
+        }
+        if isLocked { held[key] = true }
+        defer { held.removeObject(forKey: key) }
+        return try body(isLocked)
     }
 
     private static let stampFormatter = formatter("yyyyMMdd-HHmmss")

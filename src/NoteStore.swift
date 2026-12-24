@@ -457,8 +457,17 @@ final class NoteStore {
     /// it from then on. The old folder is left as it is. Notes already in
     /// `destination` join the list. Throws, and changes nothing, if the copy
     /// is not the same.
+    ///
+    /// The old folder stays locked until the new one is on record. A note the
+    /// command-line tool added to it in between would be left behind.
     func moveNotesFolder(to destination: URL, notes: [Note]) throws -> [Note] {
         guard mode == .folder, isOpen, let library else { throw MoveError.notReady }
+        return try NoteLibrary.exclusively(library.folder) { _ in
+            try move(library, to: destination, notes: notes)
+        }
+    }
+
+    private func move(_ library: NoteLibrary, to destination: URL, notes: [Note]) throws -> [Note] {
         let from = library.folder.resolvingSymlinksInPath().path
         let to = destination.resolvingSymlinksInPath().path
         guard from != to else { throw MoveError.sameFolder }
@@ -624,8 +633,12 @@ final class NoteStore {
     private var stuck: [NoteLibrary.UnsavedNote] = []
 
     private func keepUnsaved(_ unsaved: [NoteLibrary.UnsavedNote]) {
-        let all = unsaved + stuck
-        guard all != keptUnsaved else { return }
+        let mine = unsaved + stuck
+        guard mine != keptUnsaved else { return }
+        // The app and the command-line tool share this file. What the other
+        // one left in it is still waiting to be replayed.
+        let there = (try? JSONDecoder().decode([NoteLibrary.UnsavedNote].self, from: Data(contentsOf: unsavedURL))) ?? []
+        let all = mine + there.filter { !keptUnsaved.contains($0) && !mine.contains($0) }
         if all.isEmpty {
             try? FileManager.default.removeItem(at: unsavedURL)
             keptUnsaved = []
@@ -633,7 +646,7 @@ final class NoteStore {
         }
         do {
             try JSONEncoder().encode(all).write(to: unsavedURL, options: .atomic)
-            keptUnsaved = all
+            keptUnsaved = mine
         } catch {
             NSLog("Jot: could not keep unsaved notes: \(error)")
         }
@@ -650,13 +663,16 @@ final class NoteStore {
         keptUnsaved = unsaved
         stuck = []
         var notes = loaded
+        var replayed = Set<UUID>()
         for item in unsaved {
+            // The app and the tool can each have left a version of one note.
+            let isFirst = replayed.insert(item.note.id).inserted
             guard let at = notes.firstIndex(where: { $0.id == item.note.id }) else {
                 if !notes.contains(where: { $0.text == item.note.text }) { notes.append(item.note.yielding(to: notes)) }
                 continue
             }
             if notes[at].text == item.note.text { continue }
-            if library.hash(of: item.note.id) == item.baseHash {
+            if isFirst, library.hash(of: item.note.id) == item.baseHash {
                 notes[at].text = item.note.text
             } else if let copy = library.addConflictCopy(of: item.note) {
                 notes.insert(copy, at: at + 1)

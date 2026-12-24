@@ -25,6 +25,9 @@ SWIFTC="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
 SDK="$DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 OUT="$(mktemp -d)/NotesManagerTests"
 
+# cli/main.swift is left out: it and tests/main.swift cannot both be the start of
+# one program. tests/cli-check.sh runs the tool itself, once build.sh has made it.
+
 # One object file per source, compiled several at a time, then linked. Handing
 # swiftc everything in one go used a single core for most of the run.
 FILES=(
@@ -156,6 +159,10 @@ FILES=(
     tests/NoteStorageTests.swift
     tests/FakeNotes.swift
     tests/AppleNotesSyncTests.swift
+    cli/NotesFolder.swift
+    cli/Commands.swift
+    cli/CommandLink.swift
+    tests/CommandLineTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
