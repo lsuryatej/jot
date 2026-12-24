@@ -83,6 +83,10 @@ runCommandPaletteTests()
 runNoteLibraryTests()
 runNoteStorageTests()
 runAppleNotesSyncTests()
+runPinnedNotesTests()
+runDailyNoteTests()
+runFreshNoteTests()
+runSyncEditTests()
 
 print("\n\(checks - failures)/\(checks) checks passed")
 if failures > 0 {
