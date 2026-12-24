@@ -46,6 +46,9 @@ FILES=(
     src/TextRecognition.swift
     src/Units.swift
     src/CurrencyRates.swift
+    src/DateMath.swift
+    src/TimeZones.swift
+    src/MathTags.swift
     src/MathExpression.swift
     src/UpdateChecker.swift
     src/NoteStore.swift
@@ -135,6 +138,8 @@ FILES=(
     tests/NoteExporterTests.swift
     tests/ExtensionHostTests.swift
     tests/MathAggregateTests.swift
+    tests/MathTimeTests.swift
+    tests/MathTagTests.swift
     tests/LongNoteTests.swift
     tests/NetworkDisclosureTests.swift
     tests/BackupRestoreTests.swift
