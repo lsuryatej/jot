@@ -131,6 +131,8 @@ FILES=(
     tests/NoteExporterTests.swift
     tests/ExtensionHostTests.swift
     tests/MathAggregateTests.swift
+    tests/MathTimeTests.swift
+    tests/MathTagTests.swift
     tests/LongNoteTests.swift
     tests/NetworkDisclosureTests.swift
     tests/BackupRestoreTests.swift
