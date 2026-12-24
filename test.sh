@@ -68,6 +68,22 @@ FILES=(
     src/Celebration.swift
     src/Motion.swift
     src/EdgeReveal.swift
+    src/SwipeNavigation.swift
+    src/TextHeightBackgroundLayoutManager.swift
+    src/ChecklistTextView.swift
+    src/EditorFormatting.swift
+    src/EditorInput.swift
+    src/EditorCodeBlocks.swift
+    src/EditorLists.swift
+    src/EditorMouse.swift
+    src/EditorDrawing.swift
+    src/EditorCurrentLine.swift
+    src/EditorImages.swift
+    src/EditorImageEditing.swift
+    src/EditorMath.swift
+    src/EditorLinks.swift
+    src/EditorFolding.swift
+    src/EditorStyling.swift
     src/PlainTextEditor.swift
     src/EditorAccessibility.swift
     src/EdgeStackView.swift

@@ -45,7 +45,23 @@ finding where a given piece of behaviour lives.
 | `src/TextRecognition.swift` | Vision-backed screenshot to text |
 | `src/AppleNotesSync.swift` | One-way push into Apple Notes |
 | `src/ContentView.swift` | Panel UI: header, editor, timer overlay, share |
-| `src/PlainTextEditor.swift` | `NSTextView` wrapper: swipe, images, math rendering |
+| `src/PlainTextEditor.swift` | SwiftUI wrapper around the editor: settings in, text out, note switches |
+| `src/ChecklistTextView.swift` | The editor's `NSTextView`: its stored state, selection, and loading a note. The `Editor*` files below extend it |
+| `src/EditorStyling.swift` | Restyling after an edit: which lines, and what each looks like |
+| `src/EditorFolding.swift` | Keeping markers and link paths out of the line while the text keeps them |
+| `src/EditorInput.swift` | Shortcuts, Return, Tab, paste, dropped images |
+| `src/EditorFormatting.swift` | Checklist, highlight, bold and italic commands |
+| `src/EditorLists.swift` | List mode, and moving list items by keyboard or drag |
+| `src/EditorCodeBlocks.swift` | The `code` keyword as the editor acts on it |
+| `src/EditorMouse.swift` | Clicks and cursors |
+| `src/EditorImages.swift` | Placing, sizing and tinting inline images |
+| `src/EditorImageEditing.swift` | Images as single characters: selecting, typing beside, deleting, resizing |
+| `src/EditorLinks.swift` | Shortened links and opening them |
+| `src/EditorMath.swift` | Math results in the margin |
+| `src/EditorDrawing.swift` | Caret, writing guides, paint order |
+| `src/EditorCurrentLine.swift` | The current-line highlight |
+| `src/TextHeightBackgroundLayoutManager.swift` | Highlight, code and selection backgrounds at the right height |
+| `src/SwipeNavigation.swift` | Swipes, mouse wheels and side buttons that switch notes |
 | `src/EditorAccessibility.swift` | VoiceOver for the editor: spoken math results, Results rotor, images as "Image" |
 | `src/NotesManager.swift` | Note state, navigation, timer parsing |
 | `src/NoteStore.swift` | Atomic file persistence, backups, and migrations |
