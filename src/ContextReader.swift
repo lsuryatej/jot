@@ -21,6 +21,9 @@ struct FrontApp: Equatable {
 /// app, so asking "what is in front?" at that moment is already too late.
 final class FrontAppTracker {
     private var last: NSRunningApplication?
+    /// The last one with a Dock icon. A launcher that opened Jot is `last`,
+    /// but has no window left to go back to.
+    private var lastRegular: NSRunningApplication?
     private var observer: NSObjectProtocol?
 
     init() {
@@ -50,6 +53,23 @@ final class FrontAppTracker {
             ownBundleID: Bundle.main.bundleIdentifier, ownPID: getpid()
         ) else { return }
         last = app
+        if app.activationPolicy == .regular { lastRegular = app }
+    }
+
+    /// The app to give the keyboard back to when Jot goes away.
+    var toReturnTo: NSRunningApplication? {
+        if let last, !last.isTerminated, last.activationPolicy == .regular || Self.hasWindow(last) { return last }
+        return lastRegular.flatMap { $0.isTerminated ? nil : $0 }
+    }
+
+    private static func hasWindow(_ app: NSRunningApplication) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier
+                // Below the menu bar's icons, which are windows too.
+                && ($0[kCGWindowLayer as String] as? Int ?? .max) < Int(CGWindowLevelForKey(.mainMenuWindow))
+        }
     }
 
     /// The login window and macOS's own permission dialogs come to the front

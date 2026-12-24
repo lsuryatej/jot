@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// while it is hidden.
     private(set) var hiddenSince = Date()
     private var cancellables: Set<AnyCancellable> = []
+    /// Settings, or another window of Jot's, if it was used since Jot last
+    /// came to the front.
+    private weak var otherWindowInUse: NSWindow?
+    private var staysInJot = false
 
     // MARK: - Lifecycle
 
@@ -107,7 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         panel = FloatingPanel(rootView: contentView())
         panel.delegate = self
-        panel.onHide = { [weak self] in self?.hiddenSince = Date() }
+        panel.onHide = { [weak self] in
+            self?.hiddenSince = Date()
+            self?.noteWhetherToStay()
+        }
+        panel.onClose = { [weak self] in self?.returnFocus() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowTookKeyboard), name: NSWindow.didBecomeKeyNotification, object: nil
+        )
         panel.undoRouter = UndoRouter(notes: notesManager.noteUndoManager)
         EditorContextMenu.isAvailable = { [weak self] command, noteID in
             self?.editorCommandAvailable(command, noteID: noteID) ?? false
@@ -775,6 +786,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Back to the app the user came from, now that the note is going away.
+    ///
+    /// macOS does not do this by itself: with its only window gone Jot stays
+    /// the active app, and what is typed next goes nowhere. Not while the user
+    /// is in another of Jot's windows, or already somewhere else.
+    private func returnFocus() {
+        guard NSApp.isActive, !staysInJot, NSApp.modalWindow == nil,
+              let app = frontApp.toReturnTo else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate(from: .current)
+    }
+
+    /// Asked before the note goes: as it does, macOS hands the keyboard to
+    /// whichever other window Jot has open, used or not.
+    private func noteWhetherToStay() { staysInJot = otherWindowInUse?.isVisible == true }
+
+    @objc private func windowTookKeyboard(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window !== panel, window.styleMask.contains(.titled)
+        else { return }
+        otherWindowInUse = window
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { otherWindowInUse = nil }
+
     func showInterface() {
         checkAppleNotesForChanges()
         if settings.displayMode.isEdgeDocked {
@@ -1088,11 +1123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         stopEdgeAutoHide()
         tiedNotes.cancelLookup()
         guard let panel else { return }
+        noteWhetherToStay()
         if animated, settings.displayMode.isEdgeDocked, panel.isVisible {
             concealToEdge()
         } else {
             hideImmediately()
         }
+        // Not while switching display modes, which hides and shows again.
+        if animated { returnFocus() }
     }
 
     private func hideImmediately() {
@@ -1456,7 +1494,11 @@ final class FloatingPanel: NSPanel {
     // close would leave the app running and reachable only by hot key.
     override func close() {
         orderOut(nil)
+        onClose?()
     }
+
+    /// Called after Escape, Cmd+W or the red button has hidden the window.
+    var onClose: (() -> Void)?
 
     /// Cmd+. must not take the note away.
     ///

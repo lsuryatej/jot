@@ -32,6 +32,7 @@ runImageResizeTests()
 runPanelToggleTests()
 runPanelCancelTests()
 runStorageBannerTests()
+runPanelCloseCallbackTests()
 runSelectionRectTests()
 runMouseNavigationTests()
 

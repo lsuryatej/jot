@@ -103,3 +103,31 @@ func runStorageBannerTests() {
         }
     }
 }
+
+/// Hiding used to leave Jot the active app with no window, so the next keys
+/// typed went nowhere. Which app comes forward is AppDelegate's to decide; what
+/// the panel owes it is one call, after the window has gone, for every way of
+/// closing and for no other way of leaving the screen.
+func runPanelCloseCallbackTests() {
+    MainActor.assumeIsolated {
+        suite("panel: says when it was closed, once it is off screen") {
+            let (panel, _) = makeHostedPanel()
+            var wasVisible: [Bool] = []
+            panel.onClose = { wasVisible.append(panel.isVisible) }
+            panel.orderFront(nil)
+            pump(0.1)
+            panel.orderOut(nil)
+            equal(wasVisible, [], "not for a hide the app asked for")
+            bringUpAndWaitUntilKey(panel)
+            panel.focusEditor()
+            pump(0.1)
+            sendKey(panel, characters: "\u{1b}", keyCode: 53)
+            equal(wasVisible, [false], "Escape")
+            panel.orderFront(nil)
+            pump(0.1)
+            panel.performClose(nil)
+            pump(0.2)
+            equal(wasVisible, [false, false], "Cmd+W and the red button")
+        }
+    }
+}
