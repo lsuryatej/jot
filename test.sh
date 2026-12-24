@@ -43,6 +43,9 @@ FILES=(
     src/TextRecognition.swift
     src/Units.swift
     src/CurrencyRates.swift
+    src/DateMath.swift
+    src/TimeZones.swift
+    src/MathTags.swift
     src/MathExpression.swift
     src/UpdateChecker.swift
     src/NoteStore.swift
