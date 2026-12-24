@@ -66,6 +66,9 @@ FILES=(
     src/ExtensionHost.swift
     src/ReminderDirective.swift
     src/ReminderScheduler.swift
+    src/PinnedNotes.swift
+    src/DailyNote.swift
+    src/FreshNote.swift
     src/NotesManager.swift
     src/TextStatistics.swift
     src/Checklist.swift
@@ -156,6 +159,10 @@ FILES=(
     tests/NoteStorageTests.swift
     tests/FakeNotes.swift
     tests/AppleNotesSyncTests.swift
+    tests/PinnedNotesTests.swift
+    tests/DailyNoteTests.swift
+    tests/FreshNoteTests.swift
+    tests/SyncEditTests.swift
     src/WhatsNew.swift
     tests/main.swift
 )
