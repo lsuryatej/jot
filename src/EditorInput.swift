@@ -24,6 +24,10 @@ extension ChecklistTextView {
             NotificationCenter.default.post(name: .jotToggleClipboardCollection, object: nil)
             return true
         }
+        if flags == [.command], key == "k", isFocusedEditor {
+            NotificationCenter.default.post(name: .jotRequestCommandPalette, object: nil)
+            return true
+        }
         // Cmd+Return runs a `::command` line. Claimed only when the caret's
         // line really is one, so Cmd+Return everywhere else is untouched.
         if flags == [.command], isFocusedEditor, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {

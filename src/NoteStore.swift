@@ -913,6 +913,14 @@ enum StorageProblem: Equatable {
     case unreadable([String])
     case downloading(Int)
 
+    /// Whether choosing the folder again would help.
+    var isAboutFolder: Bool {
+        switch self {
+        case .folderUnavailable, .folderForgotten: return true
+        default: return false
+        }
+    }
+
     /// True while it lasts, as opposed to something that has happened. The
     /// first kind goes away by itself.
     var isOngoing: Bool {

@@ -261,6 +261,38 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
         ]
     }
 
+    // MARK: - Command palette
+
+    /// What the menu bar's own items do not already cover. The two lists open
+    /// as the menus they are elsewhere, which keeps their confirmations.
+    func addPaletteActions(to actions: inout [PaletteCommandID: PaletteAction], over view: NSView?) {
+        func popUp(_ menu: NSMenu) {
+            guard let view else { return }
+            let top = view.isFlipped ? view.bounds.minY + 60 : view.bounds.maxY - 60
+            menu.popUp(positioning: nil, at: NSPoint(x: view.bounds.minX + 20, y: top), in: view)
+        }
+        let trashed = notesManager.trashedNotes.count
+        actions[.recentlyDeleted] = PaletteAction(isAvailable: trashed > 0) { [recentlyDeletedMenu] in popUp(recentlyDeletedMenu) }
+        actions[.emptyRecentlyDeleted] = PaletteAction(isAvailable: trashed > 0) { [weak self] in self?.emptyTrash(nil) }
+        actions[.restoreBackup] = PaletteAction { [backupsMenu] in popUp(backupsMenu) }
+        actions[.openExtensionsFolder] = PaletteAction(isAvailable: settings.extensionsEnabled) {
+            NotificationCenter.default.post(name: .jotOpenExtensionsFolder, object: nil)
+        }
+        if collector.isRunning { actions[.collectClipboard]?.title = "Stop Collecting Clipboard" }
+    }
+
+    func extensionCommands() -> [CommandInfo] {
+        guard settings.extensionsEnabled else { return [] }
+        loadExtensionsIfNeeded()
+        return Array(extensionHost.commands.values)
+    }
+
+    private func loadExtensionsIfNeeded() {
+        guard !extensionsLoaded else { return }
+        extensionHost.reload().forEach { NSLog("Jot extension: %@", $0) }
+        extensionsLoaded = true
+    }
+
     // MARK: - Collect Clipboard
 
     @objc func toggleClipboardCollection(_ sender: Any?) {
@@ -397,11 +429,7 @@ final class AppIntegrations: NSObject, NSMenuDelegate {
             toast("Command extensions are off — turn them on in Settings › Privacy")
             return
         }
-        if !extensionsLoaded {
-            let problems = extensionHost.reload()
-            problems.forEach { NSLog("Jot extension: %@", $0) }
-            extensionsLoaded = true
-        }
+        loadExtensionsIfNeeded()
         let ns = textView.string as NSString
         let caret = min(textView.selectedRange().location, ns.length)
         let lineRange = ns.lineRange(for: NSRange(location: caret, length: 0))

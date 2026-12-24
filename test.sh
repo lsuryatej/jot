@@ -111,6 +111,8 @@ FILES=(
     src/CommandPalette.swift
     src/CommandPaletteCatalogue.swift
     src/CommandPaletteView.swift
+    src/MenuCommands.swift
+    src/NotesFolderPanel.swift
     tests/NotesManagerTests.swift
     tests/ReminderDirectiveTests.swift
     tests/ResizableCardTests.swift

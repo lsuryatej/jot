@@ -15,6 +15,8 @@ struct ContentView: View {
     /// already visible and there's a card to scroll to instead of a range.
     @State private var edgeScrollIndex: Int?
     @State private var showingGlobalSearch = false
+    /// Built fresh for each opening; nil while the palette is closed.
+    @State private var palette: CommandPaletteModel?
     @State private var globalSearchSeed = ""
     /// Footer counts, refreshed a moment after typing pauses rather than on
     /// every render: counting a long note's words on each keystroke was most
@@ -73,10 +75,18 @@ struct ContentView: View {
                 }, initialQuery: globalSearchSeed)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+
+            if let palette {
+                CommandPaletteView(model: palette, settings: settings) { self.palette = nil }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            storageBanner
         }
         .background(backdrop)
         .overlay(litEdge)
         .onReceive(NotificationCenter.default.publisher(for: .jotRequestGlobalSearch)) { note in
+            palette = nil
             // A query (from `jot://search`) always opens the overlay with it;
             // the bare shortcut keeps toggling, as it always has.
             if let query = note.object as? String, !query.isEmpty {
@@ -86,6 +96,17 @@ struct ContentView: View {
                 globalSearchSeed = ""
                 showingGlobalSearch.toggle()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotPresentCommandPalette)) { note in
+            showingGlobalSearch = false
+            palette = palette == nil ? note.object as? CommandPaletteModel : nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotRequestScrollToNote)) { note in
+            guard let id = note.object as? UUID else { return }
+            edgeScrollIndex = notesManager.notes.firstIndex { $0.id == id }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotRequestShareText)) { note in
+            if let text = note.object as? String { share(text) }
         }
         .onAppear { refreshFooterStats(after: 0) }
         // Switching notes shows the new note's counts at once; typing waits
@@ -248,7 +269,7 @@ struct ContentView: View {
 
             fontControls
 
-            Button(action: shareNote) {
+            Button { share(notesManager.currentText) } label: {
                 Image(systemName: "square.and.arrow.up")
             }
             .buttonStyle(.plain)
@@ -573,6 +594,42 @@ struct ContentView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: dismiss)
     }
 
+    // MARK: - Storage problems
+
+    /// Stays until it is closed or no longer true: unlike a toast, this is
+    /// about whether what is being typed is safe.
+    @ViewBuilder
+    private var storageBanner: some View {
+        if let problem = notesManager.storageProblem {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(problem.message)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if problem.isAboutFolder {
+                        Button("Choose Folder…") { NotesFolderPanel.locate(notesManager) }
+                            .buttonStyle(.link)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button { notesManager.storageProblem = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
+            }
+            .font(.caption)
+            .padding(10)
+            // Not the paper: this has to be read on any of them.
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .transition(.opacity)
+        }
+    }
+
     // MARK: - Reminder feedback
 
     /// A brief "Reminder set for …" confirmation the moment a `remind`
@@ -613,8 +670,7 @@ struct ContentView: View {
 
     // MARK: - Share
 
-    private func shareNote() {
-        let text = notesManager.currentText
+    private func share(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
         // The panel is often not the key window, so anchoring to
