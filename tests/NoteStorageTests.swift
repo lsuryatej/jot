@@ -82,6 +82,78 @@ func runNoteStorageTests() {
         }
     }
 
+    suite("notes written in an older Jot after the move are added") {
+        func old(_ base: URL) -> URL { base.appendingPathComponent("notes.json") }
+        func write17(_ base: URL, _ notes: [Note]) { try! JSONEncoder().encode(notes).write(to: old(base)) }
+
+        withScratchFolder { base in
+            let one = Note(text: "one"), two = Note(text: "two"), gone = Note(text: "deleted in 2.0")
+            _ = seed17(base, [one, two, gone])
+            _ = store(base).load()
+            _ = store(base).persist([one, Note(id: two.id, text: "two, changed in 2.0")], deleting: [gone.id])
+
+            try! Data("new".utf8).write(to: base.appendingPathComponent("Attachments/new.png"))
+            let written = Note(text: "written there\n![320](Attachments/new.png)", fontName: "Menlo")
+            write17(base, [Note(id: one.id, text: "one, changed there"), Note(id: two.id, text: "two, changed there"), gone, Note(text: " "), written])
+            let before = try? Data(contentsOf: old(base))
+
+            check(!store(base).load(backingUp: false).contains { $0.text.contains("there") }, "the command-line tool leaves them to the app, which can say so")
+            let next = store(base)
+            let loaded = next.load()
+            equal(loaded.map(\.text),
+                  ["one", "two, changed in 2.0", "one, changed there", "two, changed there", written.text],
+                  "new and changed notes come last, and nothing that was here changes or comes back")
+            equal(loaded.last, written, "a new note keeps its id and font")
+            equal(Set(loaded.map(\.id)).count, 5, "every note has an id of its own")
+            equal(next.problem, .addedFromOldFile(3), "and it says so")
+            equal(contents(notesFolder(base).appendingPathComponent("Attachments/new.png")), "new", "with its image")
+            equal(try? Data(contentsOf: old(base)), before, "the old file is only read")
+
+            let again = store(base)
+            equal(again.load(), loaded, "once")
+            check(again.problem == nil, "and says nothing the second time")
+            _ = again.persist(Array(loaded.prefix(2)), deleting: Set(loaded.dropFirst(2).map(\.id)))
+            equal(store(base).load().count, 2, "deleting them is final")
+
+            let away = base.appendingPathComponent("away.json")
+            try! fileManager.moveItem(at: old(base), to: away)
+            equal(store(base).load().count, 2, "without the old file")
+            try! fileManager.moveItem(at: away, to: old(base))
+            equal(store(base).load().count, 2, "or with it back, nothing is added")
+            overwrite(old(base), "not notes")
+            equal(store(base).load().count, 2, "nor from a file that cannot be read")
+            equal(contents(old(base)), "not notes", "which stays where it is")
+        }
+        withScratchFolder { base in
+            _ = store(base).load()
+            _ = store(base).save([Note(text: "started with 2.0")])
+            write17(base, [Note(text: "first note in an older Jot")])
+            equal(store(base).load().map(\.text), ["started with 2.0", "first note in an older Jot"], "with no old file at the start")
+        }
+        withScratchFolder { base in
+            _ = seed17(base, [Note(text: "one")])
+            let chosen = base.appendingPathComponent("chosen"), unplugged = base.appendingPathComponent("unplugged")
+            try! fileManager.createDirectory(at: chosen, withIntermediateDirectories: true)
+            let used = store(base)
+            _ = try! used.moveNotesFolder(to: chosen, notes: used.load())
+            write17(base, [Note(text: "one"), Note(text: "two")])
+            try! fileManager.moveItem(at: chosen, to: unplugged)
+            check(!store(base).load().contains { $0.text == "two" }, "a folder that is missing gets nothing")
+            try! fileManager.moveItem(at: unplugged, to: chosen)
+            equal(store(base).load().map(\.text), ["one", "two"], "until it is back")
+            equal(files(chosen), ["one.md", "two.md"], "in the folder the user chose")
+        }
+        withScratchFolder { base in
+            _ = seed17(base, [Note(text: "one")])
+            _ = store(base).load()
+            overwrite(base.appendingPathComponent("notes-folder.json"), "{\"version\":1,\"notesFile\":\"\(old(base).path)\"}")
+            write17(base, [Note(text: "one"), Note(text: "maybe old, maybe new")])
+            equal(store(base).load().count, 1, "a record without the moved texts cannot tell, so nothing is added")
+            write17(base, [Note(text: "one"), Note(text: "maybe old, maybe new"), Note(text: "new")])
+            equal(store(base).load().map(\.text), ["one", "new"], "and from then on it can")
+        }
+    }
+
     suite("migration: into a folder that already has files") {
         withScratchFolder { base in
             _ = seed17(base, [Note(text: "one")])

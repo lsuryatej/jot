@@ -6,8 +6,9 @@ import Foundation
 ///
 /// Reading and writing the folder itself is `NoteLibrary`'s job. `notes.json`
 /// is only written while there is no folder, which after 1.7 means a move that
-/// did not check out. Once the notes are in a folder it is never touched, so
-/// going back to 1.7 finds them as they were.
+/// did not check out. Once the notes are in a folder it is never written, so
+/// going back to 1.7 finds them as they were. What 1.7 writes there after that
+/// is added to the folder at the next launch.
 ///
 /// Free of AppKit, like `NoteLibrary`, and for the same reason.
 final class NoteStore {
@@ -31,6 +32,9 @@ final class NoteStore {
     /// may be in a folder it named, so the one in use now is a guess: it is
     /// not put on record, and the user is told, until they choose a folder.
     private var isLocationLost = false
+    /// Hashes of every text `notes.json` has held that is not new any more: what
+    /// was moved out of it, and what was added since. Nil when not on record.
+    private var knownOldTexts: Set<String>?
     private var unreadable: [String] = []
     /// Notes iCloud had not downloaded when the folder was last gone through.
     private(set) var downloading: [String] = []
@@ -150,6 +154,8 @@ final class NoteStore {
         var folder: String?
         /// The `notes.json` this was written beside.
         var notesFile: String
+        /// `knownOldTexts`.
+        var oldTexts: [String]?
     }
 
     private func readLocation() -> Location? {
@@ -181,7 +187,8 @@ final class NoteStore {
     /// Records a folder the user chose, whatever was on record before.
     private func saveLocation(_ folder: URL) -> Bool {
         let isDefault = folder.standardizedFileURL.path == defaultFolder.standardizedFileURL.path
-        let location = Location(folder: isDefault ? nil : folder.path, notesFile: fileURL.path)
+        let location = Location(
+            folder: isDefault ? nil : folder.path, notesFile: fileURL.path, oldTexts: knownOldTexts?.sorted())
         do {
             try FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -214,13 +221,15 @@ final class NoteStore {
     /// never address past the end of the array.
     ///
     /// `backingUp` is for the app's launch. The command-line tool passes
-    /// false: ten runs of it would push every older backup out.
+    /// false: ten runs of it would push every older backup out, and notes from
+    /// an older Jot are added by the app, which can tell the user.
     func load(backingUp: Bool = true) -> [Note] {
         problem = nil
         isOpen = false
         var notes = open()
         if mode == .folder, isOpen {
             notes = replayUnsaved(into: notes)
+            if backingUp { notes = addNotesFromOldFile(to: notes) }
         } else if let data = try? Data(contentsOf: unsavedURL) {
             // Still waiting for the folder. Kept, so that text typed now is
             // added to it and does not replace it.
@@ -235,11 +244,13 @@ final class NoteStore {
     private func open() -> [Note] {
         if let location = readLocation() {
             isLocationSaved = true
+            knownOldTexts = location.oldTexts.map(Set.init)
             return openFolder(location.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultFolder)
         }
         isLocationSaved = false
 
         let old = loadNotesFile()
+        knownOldTexts = Set(old.map(Self.textHash))
 
         if NoteLibrary.hasIndex(in: defaultFolder) {
             // The folder is there but not on record: Jot stopped right after
@@ -305,15 +316,74 @@ final class NoteStore {
         return outcome.notes ?? []
     }
 
+    private static func textHash(_ note: Note) -> String { NoteLibrary.hash(Data(note.text.utf8)) }
+
+    /// Adds what an older Jot wrote after the move: an old copy opened from
+    /// Downloads, or a Mac put back to an earlier day. Only ever adds, and at
+    /// the end, where Jot opens. A note changed there comes in beside the one
+    /// here, since either may be the one to keep.
+    private func addNotesFromOldFile(to notes: [Note]) -> [Note] {
+        guard let library, !isLocationLost,
+              let data = try? Data(contentsOf: fileURL), let old = Self.decodeNotes(data)
+        else { return notes }
+        let known = knownOldTexts
+        let unseen = old.filter { known?.contains(Self.textHash($0)) != true }
+        guard !unseen.isEmpty else { return notes }
+
+        var ids = Set(notes.map(\.id)), texts = Set(notes.map(\.text))
+        var added: [Note] = []
+        // Without a record there is no telling new from deleted here since.
+        for note in unseen where known != nil && !note.isBlank && texts.insert(note.text).inserted {
+            added.append(ids.insert(note.id).inserted ? note : note.duplicate())
+        }
+        var result = notes
+        if !added.isEmpty {
+            copyImages(of: added, to: library.folder)
+            let outcome = library.save(notes + added)
+            finish(outcome)
+            result = outcome.notes ?? notes + added
+            // Tried again at the next launch.
+            guard outcome.saved else { return result }
+            if problem == nil { problem = .addedFromOldFile(added.count) }
+        }
+        // Never forgets one: the file can be away for a while and come back.
+        knownOldTexts = (known ?? []).union(unseen.map(Self.textHash))
+        noteLocation(library.folder)
+        return result
+    }
+
+    /// An image that cannot be copied is no reason to leave the text behind.
+    private func copyImages(of notes: [Note], to folder: URL) {
+        let source = fileURL.deletingLastPathComponent().appendingPathComponent(Attachments.directoryName)
+        let target = folder.appendingPathComponent(Attachments.directoryName, isDirectory: true)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: source.path)) ?? []
+        where notes.contains(where: { $0.text.contains("(\(Attachments.directoryName)/\(name))") }) {
+            let to = target.appendingPathComponent(name)
+            guard !FileManager.default.fileExists(atPath: to.path) else { continue }
+            do {
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: source.appendingPathComponent(name), to: to)
+            } catch {
+                NSLog("Jot: could not copy \(name): \(error)")
+            }
+        }
+    }
+
+    /// Nil for anything that is not a list with notes in it.
+    private static func decodeNotes(_ data: Data) -> [Note]? {
+        // Current format: objects carrying an id.
+        if let notes = try? JSONDecoder().decode([Note].self, from: data), !notes.isEmpty { return notes }
+        // Files written before notes had identities are a bare string array.
+        if let legacy = try? JSONDecoder().decode([String].self, from: data), !legacy.isEmpty {
+            return legacy.map { Note(text: $0) }
+        }
+        return nil
+    }
+
     /// What 1.7 and earlier wrote, in any of the shapes they wrote it.
     private func loadNotesFile() -> [Note] {
         if let data = try? Data(contentsOf: fileURL) {
-            // Current format: objects carrying an id.
-            if let notes = try? JSONDecoder().decode([Note].self, from: data), !notes.isEmpty { return notes }
-            // Files written before notes had identities are a bare string array.
-            if let legacy = try? JSONDecoder().decode([String].self, from: data), !legacy.isEmpty {
-                return legacy.map { Note(text: $0) }
-            }
+            if let notes = Self.decodeNotes(data) { return notes }
             // Neither shape decoded. An empty file is just an empty file, but
             // bytes we cannot read are somebody's notes in a damaged state.
             // Move them out of the way of whatever is saved next.
@@ -972,6 +1042,7 @@ enum StorageProblem: Equatable {
     case folderRebuilt
     case notSaved([String])
     case conflict(Int)
+    case addedFromOldFile(Int)
     case unreadable([String])
     case downloading(Int)
 
@@ -988,7 +1059,7 @@ enum StorageProblem: Equatable {
     var isOngoing: Bool {
         switch self {
         case .folderUnavailable, .folderForgotten, .notSaved, .unreadable, .downloading: return true
-        case .migrationFailed, .folderRebuilt, .conflict: return false
+        case .migrationFailed, .folderRebuilt, .conflict, .addedFromOldFile: return false
         }
     }
 
@@ -1010,6 +1081,10 @@ enum StorageProblem: Equatable {
             return count == 1
                 ? "This note was also changed outside Jot. Both versions were kept."
                 : "\(count) notes were also changed outside Jot. Both versions were kept."
+        case .addedFromOldFile(let count):
+            return count == 1
+                ? "Jot found a note written in an older version of Jot and added it after your other notes."
+                : "Jot found \(count) notes written in an older version of Jot and added them after your other notes."
         case .unreadable(let names):
             return names.count == 1
                 ? "Jot can't read “\(names[0])” and has left it alone."
