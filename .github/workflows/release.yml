@@ -159,6 +159,7 @@ jobs:
           APP="/Applications/Jot.app"
 
           test -d "$APP" || { echo "::error::$APP does not exist after install.sh"; exit 1; }
+          test -x "$APP/Contents/Helpers/jot" || { echo "::error::the jot command is missing or not executable"; exit 1; }
           test -x "$APP/Contents/MacOS/Jot" || { echo "::error::executable missing or not executable"; exit 1; }
 
           INSTALLED_VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"

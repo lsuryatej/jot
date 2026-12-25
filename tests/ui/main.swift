@@ -24,12 +24,18 @@ MainActor.assumeIsolated {
 }
 
 runSettingsWindowTests()
+runCommandPaletteUITests()
 runHeaderDispatchTests()
+runHeaderWidthTests()
+runHeaderIdleTests()
+runHeaderFitTests()
 runFindBarPasteTests()
 runUndoAcrossNoteSwitchTests()
 runImageResizeTests()
 runPanelToggleTests()
 runPanelCancelTests()
+runStorageBannerTests()
+runPanelCloseCallbackTests()
 runSelectionRectTests()
 runMouseNavigationTests()
 

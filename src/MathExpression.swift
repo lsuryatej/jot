@@ -20,6 +20,10 @@ enum MathExpression {
         /// one `.call("sqrt")` token, lowercased, and the "(" is consumed with
         /// it. See `functionNames` for why the paren has to touch the name.
         case call(String)
+        /// "1:30" or "1:30:15".
+        case duration(seconds: Double, showsSeconds: Bool)
+        /// A date written in digits. "24 Dec" is put together by the parser.
+        case date(DateLiteral)
     }
 
     static func tokenize(_ line: String) -> [Token] {
@@ -57,6 +61,14 @@ enum MathExpression {
 
             if c == " " || c == "\t" || (!c.isASCII && CharacterSet.whitespaces.contains(c)) {
                 i += 1
+                continue
+            }
+
+            // Before plain numbers, so 2026-12-24 is never a subtraction and
+            // 1:30 is never two numbers.
+            if isDigit(c), let found = DateMath.scan(scalars, at: i, insideCall: parenIsCall.last == true) {
+                tokens.append(found.token)
+                i = found.end
                 continue
             }
 
@@ -185,6 +197,11 @@ enum MathExpression {
         case convert(Node, to: String)
         case negate(Node)
         case call(String, [Node])           // "sqrt(16)", "max(1, 7, 3)"
+        case date(DateLiteral)              // "24 Dec 2026"
+        case dayWord(String)                // "today"
+        case dayCount(Node, until: Bool)    // "days until 25 Dec", "days since ..."
+        case span(Node, Node)               // a line that is only "date - date" or "time - time"
+        case zone(ZoneQuery)                // "3pm IST in New York"
     }
 
     // MARK: - Parsing
@@ -195,45 +212,136 @@ enum MathExpression {
     /// exception: it is a single token but a deliberate lookup, not incidental
     /// prose, so it is allowed through. That includes the constant `pi`, which
     /// is resolved at evaluation time so a variable named pi can shadow it.
-    /// Parsing depends only on a line's own text, so its result is kept per
-    /// line. Every keystroke re-evaluates the whole note (variables carry
-    /// down it), but almost every line's text is the same as a keystroke ago,
-    /// and re-parsing 3,000 unchanged lines was most of what typing cost in a
-    /// long note. Evaluation still runs fresh every time; only parsing is
-    /// reused. NSCache is thread-safe and evicts on its own.
-    private final class ParseBox { let node: Node?; init(_ node: Node?) { self.node = node } }
-    private final class QuantityBox { let value: Value?; init(_ value: Value?) { self.value = value } }
-    private static let parseCache: NSCache<NSString, ParseBox> = { let c = NSCache<NSString, ParseBox>(); c.countLimit = 20_000; return c }()
-    private static let quantityCache: NSCache<NSString, QuantityBox> = { let c = NSCache<NSString, QuantityBox>(); c.countLimit = 20_000; return c }()
+    static func parse(_ line: String) -> Node? { reading(of: line).node }
 
-    static func parse(_ line: String) -> Node? {
-        let key = line as NSString
-        if let hit = parseCache.object(forKey: key) { return hit.node }
-        let node = parseUncached(line)
-        parseCache.setObject(ParseBox(node), forKey: key)
-        return node
+    static func parseUncached(_ line: String) -> Node? { Reading(line).node }
+
+    /// Everything a line's own text says, before any variable, clock or
+    /// currency rate comes into it.
+    ///
+    /// Kept per line. Every keystroke re-evaluates the whole note (variables
+    /// carry down it), but almost every line's text is the same as a keystroke
+    /// ago, and re-reading 3,000 unchanged lines was most of what typing cost
+    /// in a long note. Evaluation still runs fresh every time, which is why
+    /// nothing in here may depend on today's date or the user's region.
+    final class Reading {
+        let isBlank: Bool
+        /// Set when the line is only `total`, `avg` and so on.
+        let aggregate: String?
+        /// Set when it is that and one tag: `total #food`.
+        let taggedAggregate: (word: String, tag: String)?
+        let node: Node?
+        /// The amount a line that is nothing else gives a total.
+        let quantity: Value?
+        /// A time standing alone or just given a name. It may be a time of day
+        /// rather than an amount, so it only joins a total made of times.
+        let isBareDuration: Bool
+        let usesPrev: Bool
+        let clockUse: ClockUse
+        /// The tags whose totals this line belongs to, lowercase.
+        let tags: [String]
+        /// Tagged, and an item in a list: it counts, but shows nothing.
+        let isTaggedListItem: Bool
+        /// What a tagged line gives when it has no answer of its own.
+        let taggedAmount: Value?
+
+        init(_ line: String) {
+            isBlank = line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            aggregate = isBlank ? nil : aggregateWord(in: line)
+
+            let found = MathTags.scan(line)
+            var text = line
+            var listItem = false
+            if let found {
+                text = found.text
+                if let body = MathTags.listItemBody(text) { text = body; listItem = true }
+            }
+            let isHeading = found != nil && MathTags.isHeading(line)
+            tags = isHeading ? [] : found?.tags ?? []
+            isTaggedListItem = listItem
+            if let found, found.tags.count == 1, !listItem, !isHeading, let word = aggregateWord(in: text) {
+                taggedAggregate = (word, found.tags[0])
+            } else {
+                taggedAggregate = nil
+            }
+
+            let tokens = tokenize(text)
+            let parsed = MathExpression.parse(tokens, in: text)
+            node = parsed.node
+            clockUse = parsed.clockUse
+            usesPrev = parsed.node != nil && tokens.contains { if case .identifier(let name) = $0 { return name.lowercased() == "prev" } else { return false } }
+            quantity = parsed.node == nil && found == nil ? MathExpression.bareQuantity(line, tokens: tokens) : nil
+            taggedAmount = tags.isEmpty ? nil : MathTags.amount(in: tokens, of: text)
+
+            if case .assignment(_, .number(_, let unit)) = parsed.node, MathMarker.isDuration(unit) {
+                isBareDuration = true
+            } else {
+                isBareDuration = MathMarker.isDuration(quantity?.unit)
+            }
+        }
     }
 
-    static func parseUncached(_ line: String) -> Node? {
-        let tokens = tokenize(line)
-        guard !tokens.isEmpty else { return nil }
+    /// NSCache is thread-safe and evicts on its own.
+    private static let readings: NSCache<NSString, Reading> = { let c = NSCache<NSString, Reading>(); c.countLimit = 20_000; return c }()
+
+    private static func reading(of line: String) -> Reading {
+        let key = line as NSString
+        if let hit = readings.object(forKey: key) { return hit }
+        let reading = Reading(line)
+        readings.setObject(reading, forKey: key)
+        return reading
+    }
+
+    private static func parse(_ tokens: [Token], in line: String) -> (node: Node?, clockUse: ClockUse) {
+        guard !tokens.isEmpty else { return (nil, .none) }
 
         if tokens.count == 1, case .identifier(let name) = tokens[0] {
-            return .variable(name)
+            return (.variable(name), .none)
+        }
+        if let query = ZoneQuery.parse(tokens) {
+            return (.zone(query), query.clock == nil ? .minute : .hour)
         }
 
         var parser = Parser(tokens: tokens)
-        guard let node = parser.parseAssignmentOrExpression(), parser.isAtEnd else { return nil }
+        guard var node = parser.parseAssignmentOrExpression(), parser.isAtEnd else { return (nil, .none) }
 
         // A bare number/identifier with nothing else attached parsed
         // successfully but carries no operator — reject it as prose too.
-        guard nodeHasOperator(node) else { return nil }
-        return node
+        guard nodeHasOperator(node) else { return (nil, .none) }
+
+        if parser.readsDatesOrTimes {
+            // "- 1:30" is an item in a list, not minus an hour and a half.
+            let body = line.drop { $0 == " " || $0 == "\t" }
+            if body.first == "-", let next = body.dropFirst().first, next == " " || next == "\t" { return (nil, .none) }
+
+            // The sign, not the word: "9:00 minus 1:30" can only be a sum.
+            if case .binary("-", let from, let to) = node, tokens.contains(.op("-")), isDateOrTime(from), isDateOrTime(to) {
+                if case .number = from, unspacedDash(in: line) { return (nil, .none) }
+                node = .span(from, to)
+            }
+        }
+        return (node, parser.clockUse)
+    }
+
+    private static func isDateOrTime(_ node: Node) -> Bool {
+        switch node {
+        case .date, .dayWord: return true
+        case .number(_, let unit): return MathMarker.isDuration(unit)
+        default: return false
+        }
+    }
+
+    /// "9:00-5:00" is opening hours. "17:30 - 9:00" may be a sum.
+    private static func unspacedDash(in line: String) -> Bool {
+        guard let dash = line.firstIndex(of: "-"), dash > line.startIndex else { return false }
+        let after = line.index(after: dash)
+        return line[line.index(before: dash)].isNumber && after < line.endIndex && line[after].isNumber
     }
 
     private static func nodeHasOperator(_ node: Node) -> Bool {
         switch node {
-        case .number, .variable: return false
+        case .number, .variable, .date, .dayWord: return false
+        case .negate(let inner): return !isDateOrTime(inner)
         default: return true
         }
     }
@@ -265,6 +373,10 @@ enum MathExpression {
         /// itself counts against it: parenthesised groups, unary minus, the
         /// right-associative "^", and the target of a percent "of" phrase.
         var depth = 0
+
+        /// What the line turned out to hold, noted while parsing it.
+        var clockUse = ClockUse.none
+        var readsDatesOrTimes = false
 
         var isAtEnd: Bool { index >= tokens.count }
         var current: Token? { index < tokens.count ? tokens[index] : nil }
@@ -411,13 +523,44 @@ enum MathExpression {
         mutating func parsePrimary() -> Node? {
             switch advance() {
             case .number(let value):
+                if let day = Self.dayOfMonth(value), let date = parseMonth(afterDay: day) { return date }
                 if case .identifier(let unit) = current {
                     index += 1
                     return .number(value, unit: unit)
                 }
                 return .number(value, unit: nil)
 
+            case .duration(let seconds, let showsSeconds):
+                readsDatesOrTimes = true
+                return .number(seconds, unit: showsSeconds ? MathMarker.durationWithSeconds : MathMarker.duration)
+
+            case .date(let literal):
+                readsDatesOrTimes = true
+                return .date(literal)
+
             case .identifier(let name):
+                let word = name.lowercased()
+                if DateMath.dayWords[word] != nil {
+                    readsDatesOrTimes = true
+                    clockUse = max(clockUse, .day)
+                    return .dayWord(word)
+                }
+                if let month = DateMath.months[word], case .number(let value) = current, let day = Self.dayOfMonth(value) {
+                    index += 1
+                    skipOrdinal()
+                    return parseYear(month: month, day: day)
+                }
+                if word == "days", case .identifier(let next) = current, ["until", "since"].contains(next.lowercased()) {
+                    index += 1
+                    readsDatesOrTimes = true
+                    clockUse = max(clockUse, .day)
+                    guard depth < Self.maxDepth else { return nil }
+                    depth += 1
+                    defer { depth -= 1 }
+                    guard let date = parsePrimary() else { return nil }
+                    return .dayCount(date, until: next.lowercased() == "until")
+                }
+                if word == "prev" { readsDatesOrTimes = true }
                 return .variable(name)
 
             case .op("("):
@@ -452,6 +595,38 @@ enum MathExpression {
             default:
                 return nil
             }
+        }
+
+        private static func dayOfMonth(_ value: Double) -> Int? {
+            value >= 1 && value <= 31 && value == value.rounded() ? Int(value) : nil
+        }
+
+        /// "24 Dec", "24th December": the month, once the day has been read.
+        private mutating func parseMonth(afterDay day: Int) -> Node? {
+            let start = index
+            skipOrdinal()
+            guard case .identifier(let name) = current, let month = DateMath.months[name.lowercased()] else {
+                index = start
+                return nil
+            }
+            index += 1
+            return parseYear(month: month, day: day)
+        }
+
+        private mutating func skipOrdinal() {
+            if case .identifier(let word) = current, DateMath.ordinals.contains(word.lowercased()) { index += 1 }
+        }
+
+        /// A year may follow the day and month. The lower limit is where the
+        /// calendar we use begins.
+        private mutating func parseYear(month: Int, day: Int) -> Node {
+            readsDatesOrTimes = true
+            if case .number(let year) = current, year >= 1583, year <= 9999, year == year.rounded() {
+                index += 1
+                return .date(.full(year: Int(year), month: month, day: day))
+            }
+            clockUse = max(clockUse, .day)
+            return .date(.yearless(month: month, day: day))
         }
     }
 
@@ -494,15 +669,21 @@ enum MathExpression {
         var unit: String?
     }
 
-    static func evaluate(_ node: Node, environment: inout [String: Value]) -> Result<Value, EvalError> {
-        let result = evaluateNode(node, environment: &environment)
-        if case .success(let value) = result, !value.amount.isFinite {
+    static func evaluate(_ node: Node, environment: inout [String: Value], context: MathContext = MathContext()) -> Result<Value, EvalError> {
+        let result = evaluateNode(node, environment: &environment, context: context)
+        if case .success(let value) = result, !isShowable(value) {
             return .failure(.notFinite)
         }
         return result
     }
 
-    private static func evaluateNode(_ node: Node, environment: inout [String: Value]) -> Result<Value, EvalError> {
+    /// Hours and minutes are whole numbers, which a Double stops being able to
+    /// tell apart long before it reaches infinity.
+    private static func isShowable(_ value: Value) -> Bool {
+        value.amount.isFinite && (!MathMarker.isMarker(value.unit) || abs(value.amount) < 1e14)
+    }
+
+    private static func evaluateNode(_ node: Node, environment: inout [String: Value], context: MathContext) -> Result<Value, EvalError> {
         switch node {
         case .number(let value, let unit):
             return .success(Value(amount: value, unit: unit))
@@ -512,6 +693,7 @@ enum MathExpression {
             // "pi * 2" is 6: whatever the note defined wins over a built-in.
             guard let value = environment[name.lowercased()] else {
                 if name.lowercased() == "pi" { return .success(Value(amount: Double.pi, unit: nil)) }
+                if name.lowercased() == "prev", let value = environment[prevKey] { return .success(value) }
                 return .failure(.undefinedVariable(name))
             }
             return .success(value)
@@ -519,7 +701,7 @@ enum MathExpression {
         case .call(let name, let argumentNodes):
             var arguments: [Value] = []
             for argumentNode in argumentNodes {
-                switch evaluate(argumentNode, environment: &environment) {
+                switch evaluate(argumentNode, environment: &environment, context: context) {
                 case .success(let value): arguments.append(value)
                 case .failure(let error): return .failure(error)
                 }
@@ -527,7 +709,7 @@ enum MathExpression {
             return applyFunction(name, arguments)
 
         case .assignment(let name, let valueNode):
-            switch evaluate(valueNode, environment: &environment) {
+            switch evaluate(valueNode, environment: &environment, context: context) {
             case .success(let value):
                 environment[name.lowercased()] = value
                 return .success(value)
@@ -536,41 +718,79 @@ enum MathExpression {
             }
 
         case .negate(let inner):
-            return evaluate(inner, environment: &environment).map { Value(amount: -$0.amount, unit: $0.unit) }
+            return evaluate(inner, environment: &environment, context: context).flatMap(scalable)
+                .map { Value(amount: -$0.amount, unit: $0.unit) }
 
         case .percentOf(let percent, let target):
-            return combine(percent, target, environment: &environment) { p, t in
-                Value(amount: t.amount * (p.amount / 100), unit: t.unit)
+            return combine(percent, target, environment: &environment, context: context) { ($0, $1) }.flatMap { p, t in
+                scalable(t).map { Value(amount: $0.amount * (p.amount / 100), unit: $0.unit) }
             }
 
         case .percentAdjust(let percent, let base, let add):
-            return combine(percent, base, environment: &environment) { p, b in
-                let delta = b.amount * (p.amount / 100)
-                return Value(amount: add ? b.amount + delta : b.amount - delta, unit: b.unit)
+            return combine(percent, base, environment: &environment, context: context) { ($0, $1) }.flatMap { p, b in
+                scalable(b).map {
+                    let delta = $0.amount * (p.amount / 100)
+                    return Value(amount: add ? $0.amount + delta : $0.amount - delta, unit: $0.unit)
+                }
             }
 
         case .binary(let op, let lhs, let rhs):
-            return evaluateBinary(op, lhs, rhs, environment: &environment)
+            return evaluateBinary(op, lhs, rhs, environment: &environment, context: context)
 
         case .convert(let inner, let targetUnit):
-            switch evaluate(inner, environment: &environment) {
+            switch evaluate(inner, environment: &environment, context: context) {
             case .success(let value):
                 return Units.convert(value, to: targetUnit)
             case .failure(let error):
                 return .failure(error)
             }
+
+        case .date(let literal):
+            guard let value = DateMath.value(of: literal, context: context) else { return .failure(.invalidArgument) }
+            return .success(value)
+
+        case .dayWord(let word):
+            if let value = environment[word] { return .success(value) }
+            return .success(Value(amount: Double(context.today + (DateMath.dayWords[word] ?? 0)), unit: MathMarker.date))
+
+        case .dayCount(let dateNode, let until):
+            return evaluate(dateNode, environment: &environment, context: context).flatMap { date in
+                guard let days = DateMath.daysBetweenToday(and: date, until: until, context: context) else { return .failure(.invalidArgument) }
+                return .success(DateMath.dayCount(days))
+            }
+
+        case .span(let fromNode, let toNode):
+            return combine(fromNode, toNode, environment: &environment, context: context) { ($0, $1) }.flatMap { from, to in
+                // Day words can be variables holding anything.
+                guard !MathMarker.isMarker(from.unit) || !DateMath.readsAsRange(from, to, context: context)
+                else { return .failure(.invalidArgument) }
+                return apply("-", from, to, context: context)
+            }
+
+        case .zone(let query):
+            // `time` is a likely name for a variable, and "time in min" was
+            // already a conversion of it.
+            if query.clock == nil, environment["time"] != nil { return .failure(.invalidArgument) }
+            return .success(query.evaluate(context: context))
         }
+    }
+
+    /// Passes a value through if it can be multiplied. Half of a duration is a
+    /// duration, but there is no such thing as 20% of Christmas.
+    private static func scalable(_ value: Value) -> Result<Value, EvalError> {
+        MathMarker.isMarker(value.unit) && !MathMarker.isDuration(value.unit) ? .failure(.invalidArgument) : .success(value)
     }
 
     private static func combine<T>(
         _ a: Node, _ b: Node,
         environment: inout [String: Value],
+        context: MathContext,
         _ body: (Value, Value) -> T
     ) -> Result<T, EvalError> {
-        switch evaluate(a, environment: &environment) {
+        switch evaluate(a, environment: &environment, context: context) {
         case .failure(let error): return .failure(error)
         case .success(let av):
-            switch evaluate(b, environment: &environment) {
+            switch evaluate(b, environment: &environment, context: context) {
             case .failure(let error): return .failure(error)
             case .success(let bv): return .success(body(av, bv))
             }
@@ -579,21 +799,27 @@ enum MathExpression {
 
     private static func evaluateBinary(
         _ op: String, _ lhsNode: Node, _ rhsNode: Node,
-        environment: inout [String: Value]
+        environment: inout [String: Value],
+        context: MathContext
     ) -> Result<Value, EvalError> {
         // A bare "%" reaching here (no "of", consumed by neither percent
         // helper) means "X%" stood alone as a pure-percentage value. The
         // parser encodes it as .binary("%", left, left); the right side is a
         // duplicate placeholder and is not evaluated again.
         if op == "%" {
-            return evaluate(lhsNode, environment: &environment).map { Value(amount: $0.amount, unit: "%") }
+            return evaluate(lhsNode, environment: &environment, context: context)
+                .flatMap { MathMarker.isMarker($0.unit) ? .failure(.invalidArgument) : .success(Value(amount: $0.amount, unit: "%")) }
         }
 
-        return combine(lhsNode, rhsNode, environment: &environment) { ($0, $1) }
-            .flatMap { apply(op, $0.0, $0.1) }
+        return combine(lhsNode, rhsNode, environment: &environment, context: context) { ($0, $1) }
+            .flatMap { apply(op, $0.0, $0.1, context: context) }
     }
 
-    private static func apply(_ op: String, _ lhs: Value, _ rhs: Value) -> Result<Value, EvalError> {
+    private static func apply(_ op: String, _ lhs: Value, _ rhs: Value, context: MathContext) -> Result<Value, EvalError> {
+        if MathMarker.isMarker(lhs.unit) || MathMarker.isMarker(rhs.unit) {
+            return applyToDatesAndTimes(op, lhs, rhs, context: context)
+        }
+
         // Percentages behave as pure numbers in arithmetic once they reach
         // here: "10% + 20%" = 30%, but "50% * 30" collapses to a plain number.
         if lhs.unit == "%" && rhs.unit == "%" {
@@ -643,6 +869,42 @@ enum MathExpression {
         }
     }
 
+    /// Arithmetic with a date or a duration on at least one side. Only the
+    /// combinations that mean something are here; the rest show nothing.
+    private static func applyToDatesAndTimes(_ op: String, _ lhs: Value, _ rhs: Value, context: MathContext) -> Result<Value, EvalError> {
+        let sign = op == "-" ? -1 : 1
+        if MathMarker.isDate(lhs.unit) || MathMarker.isDate(rhs.unit) {
+            let left = DateMath.day(of: lhs, context: context), right = DateMath.day(of: rhs, context: context)
+            if op == "-", let left, let right { return .success(DateMath.dayCount(left - right)) }
+            var moved: Int?
+            if op == "+" || op == "-", let left, right == nil { moved = DateMath.moving(left, by: rhs, sign: sign) }
+            if op == "+", let right, left == nil { moved = DateMath.moving(right, by: lhs, sign: sign) }
+            guard let moved else { return .failure(.invalidArgument) }
+            return .success(Value(amount: Double(moved), unit: MathMarker.date))
+        }
+
+        switch op {
+        case "+", "-":
+            // `aligned` turns minutes into the seconds a duration is kept in,
+            // and the other way round, and refuses a plain number: 1:30 + 5
+            // does not say five of what.
+            return Units.aligned(lhs, rhs).map { right in
+                let precise = MathMarker.isDuration(lhs.unit) && rhs.unit == MathMarker.durationWithSeconds
+                return Value(amount: lhs.amount + Double(sign) * right.amount, unit: precise ? rhs.unit : lhs.unit)
+            }
+        case "*", "/":
+            let (duration, factor) = MathMarker.isDuration(lhs.unit) ? (lhs, rhs) : (rhs, lhs)
+            guard MathMarker.isDuration(duration.unit), factor.unit == nil || factor.unit == "%" else { return .failure(.invalidArgument) }
+            let scale = factor.unit == "%" ? factor.amount / 100 : factor.amount
+            if op == "*" { return .success(Value(amount: duration.amount * scale, unit: duration.unit)) }
+            guard MathMarker.isDuration(lhs.unit) else { return .failure(.invalidArgument) }
+            guard scale != 0 else { return .failure(.divisionByZero) }
+            return .success(Value(amount: duration.amount / scale, unit: duration.unit))
+        default:
+            return .failure(.invalidArgument)
+        }
+    }
+
     // MARK: - Functions
 
     /// Units through functions follow one rule: a function whose answer is
@@ -662,6 +924,9 @@ enum MathExpression {
     /// carried onto a number that does not have it.
     private static func applyFunction(_ name: String, _ arguments: [Value]) -> Result<Value, EvalError> {
         func single() -> Value? { arguments.count == 1 ? arguments[0] : nil }
+        for argument in arguments {
+            if case .failure(let error) = scalable(argument) { return .failure(error) }
+        }
 
         switch name {
         case "sqrt":
@@ -830,8 +1095,14 @@ enum MathExpression {
     /// - If the note defined a variable with the aggregate's name
     ///   ("total = 5"), the line is an ordinary lookup of that variable
     ///   instead. Someone who chose the name meant it.
+    /// - A time on its own ("1:30") counts only among other times. Next to
+    ///   plain numbers it is more likely a time of day, and is skipped the way
+    ///   it always has been. A date is never an amount, so totals skip it.
+    /// - `total #food` is about a tag, not a block: every line above it in the
+    ///   note that carries the tag, blank lines or not. It takes no part in
+    ///   the blocks around it. See `MathTags` for what a tagged line gives.
     /// - An aggregate's result is not stored as a variable, so a later line
-    ///   cannot reference it by name: "total * 2" further down still means an
+    ///   cannot reference it by name (`prev` can, right under it): "total * 2" further down still means an
     ///   undefined `total`. Binding it implicitly would make every "total"
     ///   line rewrite the meaning of the lines under it, and a second total
     ///   would silently redefine the first. Name it explicitly instead
@@ -847,81 +1118,158 @@ enum MathExpression {
         return lines
     }
 
-    static func evaluateLines(_ lines: [String]) -> [LineResult?] {
+    static func evaluateLines(_ lines: [String], context: MathContext = MathContext()) -> [LineResult?] {
+        evaluateNote(lines, context: context).results
+    }
+
+    /// The fastest-changing thing in the note, without evaluating it.
+    static func clockUse(of lines: [String]) -> ClockUse {
+        lines.reduce(.none) { max($0, reading(of: $1).clockUse) }
+    }
+
+    /// Whether the note's results can change while its text does not, because
+    /// a line in it reads the clock.
+    static func dependsOnNow(_ lines: [String]) -> Bool { clockUse(of: lines) != .none }
+
+    /// The amounts a total covers, plus the first hint seen among them.
+    private struct Group {
+        var amounts: [(value: Value, isBareDuration: Bool)] = []
+        var hint: String?
+        var hintCount = 0
+        var isEmpty: Bool { amounts.isEmpty && hintCount == 0 }
+
+        mutating func add(_ value: Value, isBareDuration: Bool) {
+            if MathMarker.isMarker(value.unit), !MathMarker.isDuration(value.unit) { return }
+            amounts.append((value, isBareDuration))
+        }
+
+        mutating func add(hint text: String) {
+            if hint == nil { hint = text }
+            hintCount += 1
+        }
+
+        /// The values, leaving out lone times unless everything is a time.
+        var values: [Value] {
+            let allTimes = hintCount == 0 && amounts.allSatisfy { Units.isTime($0.value.unit) }
+            return amounts.compactMap { $0.isBareDuration && !allTimes ? nil : $0.value }
+        }
+    }
+
+    /// Where `prev` is kept while a line that uses it is evaluated. No note
+    /// can name a variable this.
+    private static let prevKey = ":prev"
+
+    /// `evaluateLines`, along with how soon the results can go stale.
+    static func evaluateNote(_ lines: [String], context: MathContext = MathContext()) -> (results: [LineResult?], clockUse: ClockUse) {
         var environment: [String: Value] = [:]
         var results: [LineResult?] = []
         results.reserveCapacity(lines.count)
+        var clockUse = ClockUse.none
 
-        // The block under construction: values in order, plus the first hint
-        // seen in it, if any.
-        var blockValues: [Value] = []
-        var blockHint: String?
-        var blockHintCount = 0
-        func resetBlock() {
-            blockValues = []
-            blockHint = nil
-            blockHintCount = 0
-        }
+        // The block under construction.
+        var block = Group()
         // Set by an aggregate line; the block is only cleared once an ordinary
         // line follows, so a stack of aggregates shares one block.
         var blockClosed = false
         // The group a run of blank lines just ended, for a total typed under
         // the gap. Dropped by the first non-blank line that isn't a total.
-        var groupAboveGap: (values: [Value], hint: String?, hintCount: Int)?
+        var groupAboveGap: Group?
+        var tagged: [String: Group] = [:]
+        // The last thing drawn in the margin, for `prev`.
+        var previous: LineResult?
+
+        func show(_ result: LineResult?) {
+            results.append(result)
+            if let result { previous = result }
+        }
 
         for line in lines {
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if !blockClosed, !blockValues.isEmpty || blockHintCount > 0 {
-                    groupAboveGap = (blockValues, blockHint, blockHintCount)
-                }
-                resetBlock()
+            let reading = reading(of: line)
+            if reading.clockUse > clockUse { clockUse = reading.clockUse }
+
+            if reading.isBlank {
+                if !blockClosed, !block.isEmpty { groupAboveGap = block }
+                block = Group()
                 blockClosed = false
                 results.append(nil)
                 continue
             }
 
-            if let word = aggregateWord(in: line), environment[word] == nil {
-                if blockValues.isEmpty, blockHintCount == 0, let group = groupAboveGap {
-                    (blockValues, blockHint, blockHintCount) = group
-                }
+            if let (word, tag) = reading.taggedAggregate, environment[word] == nil {
+                show(tagged[tag].flatMap { aggregate(word, of: $0, context: context) })
+                continue
+            }
+
+            if let word = reading.aggregate, environment[word] == nil {
+                if block.isEmpty, let group = groupAboveGap { block = group }
                 groupAboveGap = nil
-                results.append(aggregate(word, values: blockValues, hint: blockHint, hintCount: blockHintCount))
+                show(aggregate(word, of: block, context: context))
                 blockClosed = true
                 continue
             }
             groupAboveGap = nil
             if blockClosed {
-                resetBlock()
+                block = Group()
                 blockClosed = false
             }
 
             // "total =" when the note has its own `total`: the lookup, same as
             // "Total:" (`parse` reads a dangling "=" as nothing).
-            let source = aggregateWord(in: line) ?? line
-            guard let node = parse(source) else {
-                if let quantity = bareQuantity(line) { blockValues.append(quantity) }
-                results.append(nil)
-                continue
-            }
-            switch evaluate(node, environment: &environment) {
-            case .success(let value):
-                blockValues.append(value)
-                results.append(LineResult(text: format(value), isHint: false, value: value))
-            case .failure(let error):
-                if let hint = hint(for: error) {
-                    if blockHint == nil { blockHint = hint }
-                    blockHintCount += 1
-                    results.append(LineResult(text: hint, isHint: true, value: nil))
+            let node = (reading.aggregate ?? reading.taggedAggregate?.word).map(Node.variable) ?? reading.node
+
+            var answer: Value?
+            var hint: String?
+            if let node {
+                var usesPrev = false
+                if reading.usesPrev, environment["prev"] == nil {
+                    usesPrev = true
+                    environment[prevKey] = previous?.value
+                }
+                if usesPrev, let previous, previous.isHint {
+                    // Reaching past it for an older number would be a guess.
+                    hint = previous.text
                 } else {
-                    results.append(nil)
+                    let outcome: Result<Value, EvalError>
+                    if reading.isTaggedListItem {
+                        // It shows nothing, so it must not quietly define a
+                        // variable either.
+                        var scratch = environment
+                        outcome = evaluate(node, environment: &scratch, context: context)
+                    } else {
+                        outcome = evaluate(node, environment: &environment, context: context)
+                    }
+                    switch outcome {
+                    case .success(let value): answer = value
+                    case .failure(let error): hint = Self.hint(for: error)
+                    }
                 }
             }
+
+            for tag in reading.tags where reading.taggedAggregate == nil {
+                if let hint {
+                    tagged[tag, default: Group()].add(hint: hint)
+                } else if let amount = answer ?? reading.taggedAmount {
+                    tagged[tag, default: Group()].add(amount, isBareDuration: reading.isBareDuration || (answer == nil && MathMarker.isDuration(amount.unit)))
+                }
+            }
+            if reading.isTaggedListItem {
+                results.append(nil)
+            } else if let answer {
+                block.add(answer, isBareDuration: reading.isBareDuration)
+                show(LineResult(text: format(answer, context: context), isHint: false, value: answer))
+            } else if let hint {
+                block.add(hint: hint)
+                show(LineResult(text: hint, isHint: true, value: nil))
+            } else {
+                if let quantity = reading.quantity { block.add(quantity, isBareDuration: reading.isBareDuration) }
+                results.append(nil)
+            }
         }
-        return results
+        return (results, clockUse)
     }
 
     /// A line that is nothing but an amount: "10", "1,200", "$40", "3 km",
-    /// "5 USD". It counts toward an aggregate without showing a result of its
+    /// "5 USD", "1:30". It counts toward an aggregate without showing a result of its
     /// own.
     ///
     /// The unit after the number has to be one the unit table knows, or a
@@ -929,32 +1277,30 @@ enum MathExpression {
     /// currency code. Anything else is the number in a sentence, not an
     /// amount: "5 apples" and "3pm" stay out of the total, because counting
     /// them would turn a shopping list's "2 lemons" into a price.
-    static func bareQuantity(_ line: String) -> Value? {
-        let key = line as NSString
-        if let hit = quantityCache.object(forKey: key) { return hit.value }
-        let value = bareQuantityUncached(line)
-        quantityCache.setObject(QuantityBox(value), forKey: key)
-        return value
-    }
+    static func bareQuantity(_ line: String) -> Value? { bareQuantity(line, tokens: tokenize(line)) }
 
     /// ISO 4217 codes, lowercased. From the OS, not the rate table, so
     /// "5 USD" counts with live rates off, while "5 red" never does.
-    private static let currencyCodes = Set(Locale.commonISOCurrencyCodes.map { $0.lowercased() })
+    static let currencyCodes = Set(Locale.commonISOCurrencyCodes.map { $0.lowercased() })
 
     /// What a bare-quantity line may contain besides its unit's letters. The
     /// tokenizer silently drops anything else ("⭐ 5" tokenizes as "5"), so
     /// a line with other content would otherwise count without showing it.
     private static let quantityCharacters = CharacterSet(charactersIn: "0123456789.,$€£¥₹ \t").union(.letters)
 
-    static func bareQuantityUncached(_ line: String) -> Value? {
+    private static func bareQuantity(_ line: String, tokens: [Token]) -> Value? {
+        guard let first = tokens.first, tokens.count <= 2 else { return nil }
+        if case .duration(let seconds, let showsSeconds) = first {
+            guard line.unicodeScalars.allSatisfy({ $0.isASCII && "0123456789: \t".unicodeScalars.contains($0) }) else { return nil }
+            return Value(amount: seconds, unit: showsSeconds ? MathMarker.durationWithSeconds : MathMarker.duration)
+        }
         guard line.unicodeScalars.allSatisfy(quantityCharacters.contains) else { return nil }
-        let tokens = tokenize(line)
         switch tokens.count {
         case 1:
             if case .number(let amount) = tokens[0] { return Value(amount: amount, unit: nil) }
         case 2:
             if case .number(let amount) = tokens[0], case .identifier(let unit) = tokens[1],
-               Units.isKnownUnit(unit) || currencyCodes.contains(unit.lowercased()) {
+               Units.countsInTotals(unit) || currencyCodes.contains(unit.lowercased()) {
                 return Value(amount: amount, unit: unit)
             }
         default:
@@ -963,18 +1309,19 @@ enum MathExpression {
         return nil
     }
 
-    private static func aggregate(_ word: String, values: [Value], hint: String?, hintCount: Int) -> LineResult? {
+    private static func aggregate(_ word: String, of group: Group, context: MathContext) -> LineResult? {
+        let values = group.values
         if word == "count" {
-            let n = values.count + hintCount
+            let n = values.count + group.hintCount
             guard n > 0 else { return nil }
             let value = Value(amount: Double(n), unit: nil)
-            return LineResult(text: format(value), isHint: false, value: value)
+            return LineResult(text: format(value, context: context), isHint: false, value: value)
         }
 
-        if let hint { return LineResult(text: hint, isHint: true, value: nil) }
+        if let hint = group.hint { return LineResult(text: hint, isHint: true, value: nil) }
         guard var sum = values.first else { return nil }
         for next in values.dropFirst() {
-            switch apply("+", sum, next) {
+            switch apply("+", sum, next, context: context) {
             case .success(let added): sum = added
             case .failure(let error):
                 guard let hint = Self.hint(for: error) else { return nil }
@@ -988,13 +1335,23 @@ enum MathExpression {
         let result = (word == "average" || word == "avg" || word == "mean")
             ? Value(amount: sum.amount / Double(values.count), unit: sum.unit)
             : sum
-        guard result.amount.isFinite else { return nil }
-        return LineResult(text: format(result), isHint: false, value: result)
+        guard isShowable(result) else { return nil }
+        return LineResult(text: format(result, context: context), isHint: false, value: result)
     }
 
     /// Compact display form: trims trailing zeros, and appends the unit
     /// unless it is the internal "%" marker, which gets a bare "%" instead.
-    static func format(_ value: Value) -> String {
+    ///
+    /// Durations, dates and times of day have their own forms. The locale
+    /// only decides how a date is written.
+    static func format(_ value: Value, context: @autoclosure () -> MathContext = MathContext()) -> String {
+        if MathMarker.isMarker(value.unit) {
+            if MathMarker.isDuration(value.unit) {
+                return DateMath.formatDuration(value.amount, showsSeconds: value.unit == MathMarker.durationWithSeconds)
+            }
+            return MathMarker.isDate(value.unit) ? DateMath.formatDate(value, locale: context().locale) : ZoneQuery.format(value)
+        }
+
         // "%.4f" rounds on its own. Scaling by 10000 first, as this used to,
         // pushes values near 1e15 past double precision and invents digits.
         var text = String(format: "%.4f", value.amount)

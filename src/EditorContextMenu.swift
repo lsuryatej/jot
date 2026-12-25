@@ -13,7 +13,7 @@ enum EditorCommand: String {
 ///
 /// The main menu isn't shown in Floating, Dropdown and Screen Edge modes, so
 /// without these the commands it holds would have no mouse route at all
-/// there. Kept out of PlainTextEditor.swift: `ChecklistTextView.menu(for:)`
+/// there. Kept out of the text view: `ChecklistTextView.menu(for:)`
 /// only hands its menu here.
 ///
 /// Context-menu rules from the HIG: no shortcuts shown (they belong to the
@@ -29,6 +29,9 @@ final class EditorContextMenu: NSObject {
     /// everything.
     static var isAvailable: ((EditorCommand, UUID?) -> Bool)?
 
+    /// Pinned Notes and Tie Note, for the note the menu is opened on.
+    static var extraItems: ((UUID?) -> [NSMenuItem])?
+
     static func append(to menu: NSMenu, for view: ChecklistTextView) {
         func available(_ command: EditorCommand) -> Bool {
             isAvailable?(command, view.noteID) ?? true
@@ -37,7 +40,7 @@ final class EditorContextMenu: NSObject {
         var formatting: [NSMenuItem] = []
         // Markers are literal inside a code block, as the main menu says by
         // disabling these; a context menu says it by leaving them out.
-        if !view.isCodeMode {
+        if !view.isSelectionInCode {
             for (title, action) in [
                 ("Bold", #selector(ChecklistTextView.toggleBold(_:))),
                 ("Italic", #selector(ChecklistTextView.toggleItalic(_:))),
@@ -60,7 +63,7 @@ final class EditorContextMenu: NSObject {
             note.append(item(title, command, view))
         }
 
-        for group in [formatting, note] where !group.isEmpty {
+        for group in [formatting, extraItems?(view.noteID) ?? [], note] where !group.isEmpty {
             menu.addItem(.separator())
             group.forEach(menu.addItem)
         }

@@ -15,6 +15,8 @@ struct ContentView: View {
     /// already visible and there's a card to scroll to instead of a range.
     @State private var edgeScrollIndex: Int?
     @State private var showingGlobalSearch = false
+    /// Built fresh for each opening; nil while the palette is closed.
+    @State private var palette: CommandPaletteModel?
     @State private var globalSearchSeed = ""
     /// Footer counts, refreshed a moment after typing pauses rather than on
     /// every render: counting a long note's words on each keystroke was most
@@ -25,6 +27,8 @@ struct ContentView: View {
     /// What a swipe landed on, shown briefly when the header bar is hidden
     /// and nothing else on screen says which note you are now reading.
     @State private var swipeFeedback: String?
+    /// The room the header's controls have, for choosing words or icons.
+    @State private var headerWidth: CGFloat = .infinity
     @State private var swipeFeedbackDismiss: DispatchWorkItem?
     @State private var reminderToastDismiss: DispatchWorkItem?
 
@@ -73,10 +77,19 @@ struct ContentView: View {
                 }, initialQuery: globalSearchSeed)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+
+            if let palette {
+                CommandPaletteView(model: palette, settings: settings) { self.palette = nil }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        // Over the note, not beside it in the stack: wrapping text there is
+        // measured at its narrowest too, and the window grew to fit that.
+        .overlay(alignment: .bottom) { storageBanner }
         .background(backdrop)
         .overlay(litEdge)
         .onReceive(NotificationCenter.default.publisher(for: .jotRequestGlobalSearch)) { note in
+            palette = nil
             // A query (from `jot://search`) always opens the overlay with it;
             // the bare shortcut keeps toggling, as it always has.
             if let query = note.object as? String, !query.isEmpty {
@@ -86,6 +99,17 @@ struct ContentView: View {
                 globalSearchSeed = ""
                 showingGlobalSearch.toggle()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotPresentCommandPalette)) { note in
+            showingGlobalSearch = false
+            palette = palette == nil ? note.object as? CommandPaletteModel : nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotRequestScrollToNote)) { note in
+            guard let id = note.object as? UUID else { return }
+            edgeScrollIndex = notesManager.notes.firstIndex { $0.id == id }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotRequestShareText)) { note in
+            if let text = note.object as? String { share(text) }
         }
         .onAppear { refreshFooterStats(after: 0) }
         // Switching notes shows the new note's counts at once; typing waits
@@ -220,11 +244,38 @@ struct ContentView: View {
 
     // MARK: - Header
 
+    /// One line at any width. What gives way first is what an icon can say
+    /// just as well: the two words, then the font's name. Left to wrap, the
+    /// words broke one letter to a line and the header grew over the note.
+    ///
+    /// Chosen from the width rather than with `ViewThatFits`. That measures
+    /// every candidate, and the font menu and stepper are AppKit controls that
+    /// ask for a new layout when measured, so it laid the window out again on
+    /// every frame, forever.
+    ///
+    /// Its least width is the narrowest version's: the panel cannot be
+    /// narrower than its header, and has to be able to shrink past the others.
     private var headerView: some View {
+        func width(of fit: HeaderFit) -> CGFloat {
+            fit.width(
+                noteCount: notesManager.notes.count,
+                fontName: settings.resolvedFontName(perNote: notesManager.currentFontName)
+            )
+        }
+        let fit = HeaderFit.allCases.first { width(of: $0) <= headerWidth } ?? .icons
+        return headerRow(fit)
+            .frame(minWidth: width(of: .icons), maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
+    }
+
+    func headerRow(_ fit: HeaderFit) -> some View {
         HStack(spacing: 10) {
             noteNavigator
 
-            Button("Checklist") {
+            Button {
                 // Posted directly to the text view rather than routed through
                 // NSApp.sendAction's responder-chain walk — that indirection
                 // was the actual cause of a real, reported bug where a rapid
@@ -232,32 +283,47 @@ struct ContentView: View {
                 // unwrapping it. See the notification's own doc comment in
                 // PreferencesView.swift.
                 NotificationCenter.default.post(name: .jotRequestToggleChecklistFromHeader, object: nil)
+            } label: {
+                headerLabel("Checklist", symbol: "checklist", asIcon: fit != .words)
             }
-            .font(.caption)
             .buttonStyle(.plain)
             .help("Toggle the checkbox on the current line or selection (⌘L)")
+            .accessibilityLabel("Checklist")
 
-            Button("Highlight") {
+            Button {
                 NotificationCenter.default.post(name: .jotRequestToggleHighlightFromHeader, object: nil)
+            } label: {
+                headerLabel("Highlight", symbol: "highlighter", asIcon: fit != .words)
             }
-            .font(.caption)
             .buttonStyle(.plain)
             .help("Highlight the selection, or start a highlight at the caret (⇧⌘H)")
+            .accessibilityLabel("Highlight")
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            fontControls
+            fontControls(nameAsIcon: fit == .icons)
 
-            Button(action: shareNote) {
+            Button { share(notesManager.currentText) } label: {
                 Image(systemName: "square.and.arrow.up")
             }
             .buttonStyle(.plain)
             .help("Share this note")
             .accessibilityLabel("Share note")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
+    }
+
+    @ViewBuilder
+    private func headerLabel(_ title: String, symbol: String, asIcon: Bool) -> some View {
+        if asIcon {
+            Image(systemName: symbol)
+                .font(.caption)
+                .frame(width: 16, height: 18)
+                .contentShape(Rectangle())
+        } else {
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+        }
     }
 
     // MARK: - Note navigation (issue #12, design review H1)
@@ -353,7 +419,7 @@ struct ContentView: View {
     /// saves a trip to Settings for something you reach for per note. Kept
     /// to a bare name menu and a stepper, no labels, so it sits quietly next
     /// to the Checklist/Highlight buttons rather than crowding them.
-    private var fontControls: some View {
+    private func fontControls(nameAsIcon: Bool) -> some View {
         HStack(spacing: 6) {
             Menu {
                 ForEach(NoteFont.all, id: \.self) { name in
@@ -364,12 +430,17 @@ struct ContentView: View {
                     Button("Use default") { notesManager.currentFontName = nil }
                 }
             } label: {
-                Text(settings.resolvedFontName(perNote: notesManager.currentFontName))
-                    .font(.caption)
-                    .lineLimit(1)
+                if nameAsIcon {
+                    Image(systemName: "textformat")
+                } else {
+                    Text(settings.resolvedFontName(perNote: notesManager.currentFontName))
+                        .font(.caption)
+                        .lineLimit(1)
+                }
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .accessibilityLabel("Font: \(settings.resolvedFontName(perNote: notesManager.currentFontName))")
             .help("This note's font — Settings has a separate default for new notes")
 
             Stepper(
@@ -573,6 +644,41 @@ struct ContentView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: dismiss)
     }
 
+    // MARK: - Storage problems
+
+    /// Stays until it is closed or no longer true: unlike a toast, this is
+    /// about whether what is being typed is safe.
+    @ViewBuilder
+    private var storageBanner: some View {
+        if let problem = notesManager.storageProblem {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(problem.message)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if problem.isAboutFolder {
+                        Button("Choose Folder…") { NotesFolderPanel.locate(notesManager) }
+                            .buttonStyle(.link)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button { notesManager.storageProblem = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
+            }
+            .font(.caption)
+            .padding(10)
+            // Not the paper: this has to be read on any of them.
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(10)
+            .transition(.opacity)
+        }
+    }
+
     // MARK: - Reminder feedback
 
     /// A brief "Reminder set for …" confirmation the moment a `remind`
@@ -587,11 +693,14 @@ struct ContentView: View {
         if let message = notesManager.reminderConfirmation {
             Text(message)
                 .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
+                .lineLimit(4)
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color(nsColor: settings.effectiveHairlineColor).opacity(settings.hairlineOpacity(settings.effectiveWantsLitEdge ? 0.18 : 0.10)), lineWidth: 1))
+                // 13 is half a single line's height: a capsule until it wraps.
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color(nsColor: settings.effectiveHairlineColor).opacity(settings.hairlineOpacity(settings.effectiveWantsLitEdge ? 0.18 : 0.10)), lineWidth: 1))
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
                 .padding(.top, settings.showsHeader ? 44 : 10)
                 .allowsHitTesting(false)
@@ -608,13 +717,15 @@ struct ContentView: View {
             withAnimation(.easeIn(duration: 0.3)) { notesManager.reminderConfirmation = nil }
         }
         reminderToastDismiss = dismiss
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: dismiss)
+        // A sentence about why a note isn't syncing takes longer to read than
+        // "Note copied".
+        let length = Double(notesManager.reminderConfirmation?.count ?? 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(2.5, min(8, length / 15)), execute: dismiss)
     }
 
     // MARK: - Share
 
-    private func shareNote() {
-        let text = notesManager.currentText
+    private func share(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
         // The panel is often not the key window, so anchoring to
@@ -643,4 +754,24 @@ struct VisualEffectView: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
         nsView.material = material
     }
+}
+
+/// How much of the header is spelled out, roomiest first.
+enum HeaderFit: CaseIterable {
+    case words, iconsForWords, icons
+
+    /// The room this version needs. A little generous, and checked against the
+    /// real controls in `tests/ui/HeaderDispatchTests.swift`.
+    func width(noteCount: Int, fontName: String) -> CGFloat {
+        let caption = NSFont.preferredFont(forTextStyle: .caption1)
+        func text(_ string: String) -> CGFloat { (string as NSString).size(withAttributes: [.font: caption]).width }
+        let digits = String(repeating: "8", count: String(noteCount).count)
+        let navigator = text("\(digits) of \(digits)") + 40
+        let words = self == .words ? text("Checklist") + text("Highlight") : 32
+        let font = self == .icons ? 16 : text(fontName)
+        return (navigator + words + font + text("88pt") + Self.controls).rounded(.up)
+    }
+
+    /// The gaps, the font menu's arrow, the stepper and the share button.
+    private static let controls: CGFloat = 114
 }

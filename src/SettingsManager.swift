@@ -717,6 +717,8 @@ final class SettingsManager: ObservableObject {
         static let checksForUpdates = "checksForUpdates"
         static let trashRetention = "trashRetention"
         static let extensionsEnabled = "extensionsEnabled"
+        static let freshNoteDelay = "freshNoteDelay"
+        static let twoWayNotesSync = "twoWayAppleNotesSync"
         static let noteFontName   = "noteFontName"
         static let noteFontSize   = "noteFontSize"
         static let letterSpacing  = "letterSpacing"
@@ -933,6 +935,24 @@ final class SettingsManager: ObservableObject {
         didSet { defaults.set(syncsToAppleNotes, forKey: Key.syncsToNotes) }
     }
 
+    /// Also bring back what is changed in Notes. Meaningless while the sync
+    /// itself is off.
+    @Published var syncsBothWays: Bool {
+        didSet { defaults.set(syncsBothWays, forKey: Key.twoWayNotesSync) }
+    }
+
+    /// Whether Settings offers the switch above. Off until two-way sync has
+    /// been tried on throwaway notes in the real Notes app
+    /// (`tests/live/notes-trial.sh`): it writes to notes people care about.
+    /// The trial of 2026-12-24 passed but for one check, where the trial's own
+    /// edit was at fault. That check has yet to be run again.
+    static let offersTwoWaySync = false
+
+    /// How long Jot has to have been hidden for the hotkey to open a new note.
+    @Published var freshNoteDelay: FreshNote.Delay {
+        didSet { defaults.set(freshNoteDelay.rawValue, forKey: Key.freshNoteDelay) }
+    }
+
     @Published var screenEdge: ScreenEdge {
         didSet { defaults.set(screenEdge.rawValue, forKey: Key.screenEdge) }
     }
@@ -1024,6 +1044,8 @@ final class SettingsManager: ObservableObject {
         self.highlightsCurrentLine = defaults.object(forKey: Key.highlightsCurrentLine) as? Bool ?? false
 
         self.syncsToAppleNotes = defaults.object(forKey: Key.syncsToNotes) as? Bool ?? false
+        self.syncsBothWays = Self.offersTwoWaySync && defaults.bool(forKey: Key.twoWayNotesSync)
+        self.freshNoteDelay = FreshNote.Delay(rawValue: defaults.integer(forKey: Key.freshNoteDelay)) ?? .default
         self.listKeyword = defaults.string(forKey: Key.listKeyword) ?? "list"
         self.codeKeyword = defaults.string(forKey: Key.codeKeyword) ?? CodeBlock.defaultKeyword
         self.fetchesLiveCurrencyRates = defaults.object(forKey: Key.fetchesLiveRates) as? Bool ?? false

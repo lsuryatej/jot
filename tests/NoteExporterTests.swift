@@ -31,6 +31,14 @@ func runNoteExporterTests() {
               "a-b-c-d-e-f-g-h-i-j.md", "illegal characters become dashes")
         equal(NoteExporter.fileName(for: Note(text: "  spaced \t\u{7}  out  "), taken: none),
               "spaced out.md", "whitespace and control characters collapse")
+        for (title, name) in [
+            ("Call about **the card**, ref ==4471==", "Call about the card, ref 4471.md"),
+            ("***both*** and *one* and `ls -l`", "both and one and ls -l.md"),
+            ("==**nested**== words", "nested words.md"),
+            ("2*3*4 budget", "2-3-4 budget.md"), ("a == b == c", "a == b == c.md"), ("**", "--.md"),
+        ] {
+            equal(NoteExporter.fileName(for: Note(text: title), taken: none), name, "markers stay out of the name: \(title)")
+        }
         equal(NoteExporter.fileName(for: Note(text: "..hidden"), taken: none),
               "hidden.md", "leading dots are trimmed so the file is not hidden")
         equal(NoteExporter.fileName(for: Note(text: "..."), taken: none),
@@ -41,8 +49,9 @@ func runNoteExporterTests() {
               String(repeating: "x", count: 80) + ".md", "names are capped at 80 characters")
         let flags = String(repeating: "\u{1F1EF}\u{1F1F5}", count: 90)
         let flagName = NoteExporter.fileName(for: Note(text: flags), taken: none)
-        equal(flagName, String(repeating: "\u{1F1EF}\u{1F1F5}", count: 80) + ".md",
-              "the cap counts graphemes and never splits one")
+        // 8 bytes a flag. 80 of them would be a name no Mac can create.
+        equal(flagName, String(repeating: "\u{1F1EF}\u{1F1F5}", count: 25) + ".md",
+              "the cap counts bytes too and never splits a character")
 
         equal(NoteExporter.fileName(for: Note(text: "Todo"), taken: ["todo.md"]),
               "Todo 2.md", "taken names compare case-insensitively")

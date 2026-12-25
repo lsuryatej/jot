@@ -28,9 +28,9 @@ enum Units {
         "oz": "oz", "ounce": "oz", "ounces": "oz",
 
         // Time (base: second)
-        "s": "s", "sec": "s", "second": "s", "seconds": "s",
-        "min": "min", "minute": "min", "minutes": "min",
-        "h": "h", "hr": "h", "hour": "h", "hours": "h",
+        "s": "s", "sec": "s", "second": "s", "seconds": "s", "secs": "s",
+        "min": "min", "minute": "min", "minutes": "min", "mins": "min",
+        "h": "h", "hr": "h", "hour": "h", "hours": "h", "hrs": "h",
         "day": "day", "days": "day",
         "week": "week", "weeks": "week",
 
@@ -54,6 +54,7 @@ enum Units {
         "g": 1, "kg": 1000, "mg": 0.001, "lb": 453.59237, "oz": 28.349523125,
 
         "s": 1, "min": 60, "h": 3600, "day": 86400, "week": 604800,
+        MathMarker.duration: 1, MathMarker.durationWithSeconds: 1,
 
         "b": 1, "kb": 1000, "mb": 1_000_000, "gb": 1_000_000_000,
     ]
@@ -62,7 +63,7 @@ enum Units {
         var map: [String: String] = [:]
         for unit in ["m", "km", "cm", "mm", "mi", "yd", "ft", "in"] { map[unit] = "length" }
         for unit in ["g", "kg", "mg", "lb", "oz"] { map[unit] = "mass" }
-        for unit in ["s", "min", "h", "day", "week"] { map[unit] = "time" }
+        for unit in ["s", "min", "h", "day", "week", MathMarker.duration, MathMarker.durationWithSeconds] { map[unit] = "time" }
         for unit in ["b", "kb", "mb", "gb"] { map[unit] = "data" }
         for unit in ["c", "f", "k"] { map[unit] = "temperature" }
         return map
@@ -76,12 +77,28 @@ enum Units {
         canonical(raw) != nil
     }
 
+    /// Whether a line that is only a number and this unit joins a total.
+    /// "10 mins" never has, though 1.7 knew "10 min", and existing totals must
+    /// not change under people. It works everywhere else.
+    static func countsInTotals(_ raw: String) -> Bool {
+        isKnownUnit(raw) && !["secs", "mins", "hrs"].contains(raw.lowercased())
+    }
+
+    static func isTime(_ raw: String?) -> Bool {
+        raw.map { dimensionOf($0) == "time" } ?? false
+    }
+
+    /// By canonical name, so "seconds", "sec" and "s" are all time. Looking up
+    /// the raw spelling took "sec" for a currency and lost "kilometers".
+    private static func dimensionOf(_ raw: String) -> String? {
+        dimension[canonical(raw) ?? raw] ?? currencyDimension(raw)
+    }
+
     /// Two operands combine only when their units share a dimension, or when
     /// one side is dimensionless. Returns the unit the result should carry.
     static func reconcile(_ a: String?, _ b: String?) -> Result<String?, MathExpression.EvalError> {
         guard let a, let b else { return .success(a ?? b) }
-        guard let da = dimension[a] ?? currencyDimension(a),
-              let db = dimension[b] ?? currencyDimension(b)
+        guard let da = dimensionOf(a), let db = dimensionOf(b)
         else { return .success(a) } // an unrecognised tag is passed through, not fought over
 
         guard da == db else { return .failure(.incompatibleUnits(a, b)) }
@@ -99,6 +116,11 @@ enum Units {
         _ lhs: MathExpression.Value,
         _ rhs: MathExpression.Value
     ) -> Result<MathExpression.Value, MathExpression.EvalError> {
+        // A duration is held in seconds, so letting a plain number or an
+        // unknown tag through, as below, would add it as seconds.
+        if MathMarker.isMarker(lhs.unit) || MathMarker.isMarker(rhs.unit), !isTime(lhs.unit) || !isTime(rhs.unit) {
+            return .failure(.incompatibleUnits(lhs.unit ?? "", rhs.unit ?? ""))
+        }
         guard let rawLeft = lhs.unit, let rawRight = rhs.unit else { return .success(rhs) }
 
         // Canonical names, so "kilometers" and "km" are recognised as one unit
@@ -142,9 +164,10 @@ enum Units {
     }
 
     static func convert(_ value: MathExpression.Value, to rawTarget: String) -> Result<MathExpression.Value, MathExpression.EvalError> {
-        guard let sourceUnit = value.unit else {
+        guard let rawSource = value.unit else {
             return .failure(.unknownUnit(rawTarget))
         }
+        let sourceUnit = canonical(rawSource) ?? rawSource
         guard let target = canonical(rawTarget) ?? (currencyDimension(rawTarget.lowercased()) != nil ? rawTarget.lowercased() : nil) else {
             return .failure(.unknownUnit(rawTarget))
         }
