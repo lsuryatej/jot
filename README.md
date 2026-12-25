@@ -6,16 +6,17 @@ A plain-text scratchpad for macOS. No Electron, no dependencies, no telemetry.
 ![swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-orange?logo=swift&logoColor=white)
 ![dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
 ![license](https://img.shields.io/github/license/lsuryatej/jot)
-![download size](https://img.shields.io/badge/download-~1.2MB-blue)
+![download size](https://img.shields.io/badge/download-~2.2MB-blue)
 
 Option+A summons a note from anywhere. It floats, docks to the menu bar, sits
-in a screen-edge sidebar, or lives in the Dock. Plain text, with checklists,
-lists, headings, themes, inline math with totals, unit and currency
-conversion, timers, reminders, images, OCR, a clipboard collector, Markdown
-export, and a 30-day Recently Deleted, built on nothing but Swift, AppKit,
-and SwiftUI. No Xcode project, no package manager, no runtime dependency. The
-whole app is one `swiftc` invocation compiling straight to a single binary
-(about a 1.2 MB download) with zero non-system libraries linked in.
+in a screen-edge sidebar, or lives in the Dock. Every note is a Markdown file
+in a folder you choose, with checklists, lists, headings, code blocks, themes,
+inline math with totals, dates, unit and currency conversion, timers,
+reminders, images, OCR, a command palette, notes tied to the app or website
+you're in, a `jot` command for the terminal, and a 30-day Recently Deleted,
+built on nothing but Swift, AppKit, and SwiftUI. No Xcode project, no package
+manager, no runtime dependency: `swiftc` compiles it directly, about a 2.2 MB
+download with zero non-system libraries linked in.
 
 https://github.com/user-attachments/assets/ee0bb026-4726-4322-8937-3f7a50abe910
 
@@ -394,7 +395,8 @@ before Jot switches, and the old folder stays. Outside the notes folder, in
 `com.suryatejlalam.Jot`.
 
 Updating from 1.7 or earlier moves your notes into the folder on first
-launch, and keeps the old `notes.json` as it was.
+launch, and keeps the old `notes.json` as it was. If you open an older Jot
+after that, what you write there is added the next time the new one starts.
 
 ## Automation
 
@@ -646,7 +648,6 @@ Permissions macOS may ask for, each only when you use the feature:
 - **Notifications**, the first time you type a `remind` line.
 - **Automation (Notes)**, the first time Apple Notes sync runs. It talks to
   Notes.app locally via AppleScript and never touches the network.
-
 - **Automation (your browser, or Finder)**, the first time you tie a note to a
   website or a folder. After that Jot asks which one is open when you press
   the hotkey, and only if some note is tied to one. Only the host name or the
@@ -669,7 +670,7 @@ otherwise it offers **Check for Updates…** to look right now.
   open the GitHub releases page so you can download the new version. Running
   the install command again also updates in place.
 
-The first launch after a feature update (1.7, 1.8, not 1.7.1) shows a short
+The first launch after a feature update (2.0, 2.1, not 2.0.1) shows a short
 "New in Jot" window listing what changed. A fresh install skips it.
 
 ## Building from source
