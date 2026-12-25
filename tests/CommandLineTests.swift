@@ -11,7 +11,9 @@ func runCommandLineTests() {
 
     /// Runs `jot` on the store in `base`. The override is set for every run and
     /// checked first, so that no mistake in here can reach real notes.
-    func jot(_ base: URL, _ arguments: String..., input: Data? = nil, width: Int? = nil, at date: Date? = nil) -> JotCommand.Result {
+    func jot(
+        _ base: URL, _ arguments: String..., input: Data? = nil, width: Int? = nil, at date: Date? = nil, patience: TimeInterval = 0
+    ) -> JotCommand.Result {
         let file = base.appendingPathComponent("notes.json")
         let before = getenv("JOT_NOTES_FILE").map { String(cString: $0) }
         setenv("JOT_NOTES_FILE", file.path, 1)
@@ -21,7 +23,7 @@ func runCommandLineTests() {
             fatalError("jot was about to run outside the temporary folder: \(file.path)")
         }
         return JotCommand(
-            folder: NotesFolder(notesFile: NoteStore.defaultFileURL()), now: date ?? noon, width: width,
+            folder: NotesFolder(notesFile: NoteStore.defaultFileURL(), patience: patience), now: date ?? noon, width: width,
             readInput: { _ in input },
             link: CommandLink(executable: base.appendingPathComponent("Jot.app/Contents/Helpers/jot"), home: base),
             version: "2.0").run(arguments)
@@ -170,6 +172,60 @@ func runCommandLineTests() {
         }
     }
 
+    suite("jot: notes iCloud has not downloaded") {
+        withScratchFolder { base in
+            let folder = base.appendingPathComponent("Notes")
+            let notes = [Note(text: "one"), Note(text: "two"), Note(text: heading + "first", daily: today)]
+            _ = store(base).save(notes)
+            /// What iCloud leaves in place of a file it has removed.
+            func placeholder(_ name: String) -> URL { folder.appendingPathComponent(".\(name).icloud") }
+            func remove(_ name: String) {
+                try! files.moveItem(at: folder.appendingPathComponent(name), to: base.appendingPathComponent(name))
+                overwrite(placeholder(name), "")
+            }
+            func bringBack(_ name: String) {
+                try! files.moveItem(at: base.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+                try! files.removeItem(at: placeholder(name))
+            }
+            let names = try! files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }.sorted()
+            let daily = names.first { $0 != "one.md" && $0 != "two.md" }!
+
+            remove("two.md")
+            remove(daily)
+            for command in [["show", "two"], ["show", "one"], ["show", "1"], ["add", "two", "x"], ["add", "one", "x"], ["today"], ["today", "x"]] {
+                let result = command.count == 1 ? jot(base, command[0])
+                    : command.count == 2 ? jot(base, command[0], command[1]) : jot(base, command[0], command[1], command[2])
+                equal(result.code, 75, "\(command.joined(separator: " ")): try again")
+                check(result.errors.contains("downloading from iCloud") && result.output.isEmpty, "and why")
+            }
+            equal(try! files.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }, ["one.md"], "no second note for today")
+            equal(contents(folder.appendingPathComponent("one.md")), "one", "and nothing added to a guess")
+            equal(jot(base, "show", notes[0].id.uuidString).output, "one", "an id cannot mean another note")
+            equal(jot(base, "show", notes[1].id.uuidString).code, 75, "one that is not here yet is not unknown")
+            let list = jot(base, "list")
+            equal(list.output, "1\tone\n", "the list has what is here")
+            equal(list.code, 75, "and says it is not all")
+            equal(jot(base, "search", "one").code, 75, "so does a search")
+            equal(jot(base, "search", "zzz").code, 75, "which cannot say there is nothing")
+            equal(jot(base, "new", "three").code, 0, "a new note needs none of the others")
+
+            remove("one.md")
+            remove("three.md")
+            let none = jot(base, "list")
+            check(none.code == 75 && !none.errors.contains("No notes yet"), "none here is not “no notes”")
+
+            // They arrive while the command waits.
+            Thread.detachNewThread {
+                usleep(400_000)
+                for name in ["one.md", "two.md", "three.md", daily] { bringBack(name) }
+            }
+            let start = Date()
+            equal(jot(base, "today", "second", patience: 20).code, 0, "it waits for them")
+            check(Date().timeIntervalSince(start) < 10, "and no longer than it has to")
+            equal(texts(base), ["one", "two", heading + "first\nsecond", "three"], "the same note for today, everything in its place")
+        }
+    }
+
     // MARK: - Beside the app
 
     suite("jot: the app sees what it wrote") {
@@ -240,7 +296,7 @@ func runCommandLineTests() {
                 // Halfway through the move, from what would be another process.
                 Thread.detachNewThread {
                     let tool = NotesFolder(notesFile: base.appendingPathComponent("notes.json"))
-                    folderWhenAdded = try? tool.change { $0.append(Note(text: "late")); return $0.last! }.contents.store.notesFolder?.path
+                    folderWhenAdded = try? tool.change { notes, _ in notes.append(Note(text: "late")); return notes.last! }.contents.store.notesFolder?.path
                     done.signal()
                 }
                 usleep(200_000)

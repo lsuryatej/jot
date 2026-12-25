@@ -429,7 +429,8 @@ jot search milk
 
 Name a note by its title, the start of it, its number in `jot list`, or its
 id. If several fit, `jot` lists them and changes nothing. `--json` gives
-output for scripts. macOS has its own `jot`, which prints numbers; it stays
+output for scripts. Notes that are only in iCloud are downloaded first; if
+that takes too long, `jot` says so instead of guessing. macOS has its own `jot`, which prints numbers; it stays
 at `/usr/bin/jot`. To keep both, install Jot's under another name:
 `jot install-cli ~/bin/jotnotes`.
 

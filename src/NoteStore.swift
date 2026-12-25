@@ -32,6 +32,8 @@ final class NoteStore {
     /// not put on record, and the user is told, until they choose a folder.
     private var isLocationLost = false
     private var unreadable: [String] = []
+    /// Notes iCloud had not downloaded when the folder was last gone through.
+    private(set) var downloading: [String] = []
 
     /// What the user should know about, if anything. Set by every call that
     /// reads or writes.
@@ -651,7 +653,7 @@ final class NoteStore {
     }
 
     private func report(_ outcome: NoteLibrary.Outcome) {
-        if outcome.looked { unreadable = outcome.unreadable }
+        if outcome.looked { (unreadable, downloading) = (outcome.unreadable, outcome.downloading) }
         if !outcome.isAvailable {
             problem = .folderUnavailable(library?.folder.path ?? "")
         } else if !outcome.unsaved.isEmpty {

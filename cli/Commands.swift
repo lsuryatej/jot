@@ -68,7 +68,7 @@ struct JotCommand {
     private func new(_ arguments: [String]) throws -> Result {
         let (json, words) = try Self.options(before: arguments)
         let text = try self.text(words, usage: "jot new [text]")
-        let (note, contents) = try folder.change { notes in
+        let (note, contents) = try folder.change { notes, _ in
             // Last, where the app puts a new one.
             let note = Note(text: text)
             notes.append(note)
@@ -81,8 +81,8 @@ struct JotCommand {
         let (json, words) = try Self.options(before: arguments)
         guard let name = words.first else { throw Self.usage("jot add <note> [text]") }
         let text = try self.text(Array(words.dropFirst()), usage: "jot add <note> [text]")
-        let (note, contents) = try folder.change { notes in
-            let at = try Self.find(name, in: notes)
+        let (note, contents) = try folder.change { notes, downloading in
+            let at = try Self.find(name, in: notes, downloading: downloading)
             notes[at].text = Self.appending(text, to: notes[at].text)
             return notes[at]
         }
@@ -102,16 +102,19 @@ struct JotCommand {
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             let contents = try folder.read()
             guard let at = contents.notes.firstIndex(where: { $0.daily == day }) else {
+                guard contents.downloading == 0 else { throw Self.stillDownloading(contents.downloading, "today's may be among them") }
                 throw Failure(.notFound, "there is no note for today yet. `jot today <text>` starts one.")
             }
             return show(at, contents, json: json)
         }
         var isNew = false
-        let (note, contents) = try folder.change { notes in
+        let (note, contents) = try folder.change { notes, downloading in
             if let at = notes.firstIndex(where: { $0.daily == day }) {
                 notes[at].text = Self.appending(text, to: notes[at].text)
                 return notes[at]
             }
+            // Not a second one for the same day.
+            guard downloading == 0 else { throw Self.stillDownloading(downloading, "today's may be among them") }
             isNew = true
             let note = Note(text: Self.appending(text, to: DailyNote.text(for: now, calendar: calendar, locale: locale)), daily: day)
             notes.append(note)
@@ -139,12 +142,13 @@ struct JotCommand {
         let (json, words) = try Self.options(among: arguments)
         guard words.isEmpty else { throw Self.usage("jot list [--json]") }
         let contents = try folder.read()
+        var result = Self.partial(contents)
         if json {
-            return Result(output: Self.encode(contents.notes.indices.map { Item(contents, $0) }), errors: Self.warning(contents))
+            result.output = Self.encode(contents.notes.indices.map { Item(contents, $0) })
+            return result
         }
-        var result = Result(errors: Self.warning(contents))
         for (at, note) in contents.notes.enumerated() { result.output += line("\(at + 1)", Self.oneLine(note.title)) }
-        if contents.notes.isEmpty { result.errors += "No notes yet.\n" }
+        if contents.notes.isEmpty, contents.downloading == 0 { result.errors += "No notes yet.\n" }
         return result
     }
 
@@ -153,7 +157,7 @@ struct JotCommand {
         guard !words.isEmpty else { throw Self.usage("jot show <note> [--json]") }
         let contents = try folder.read()
         // A title can be typed without quotes: nothing else follows it here.
-        return show(try Self.find(words.joined(separator: " "), in: contents.notes), contents, json: json)
+        return show(try Self.find(words.joined(separator: " "), in: contents.notes, downloading: contents.downloading), contents, json: json)
     }
 
     private func show(_ at: Int, _ contents: NotesFolder.Contents, json: Bool) -> Result {
@@ -169,7 +173,7 @@ struct JotCommand {
         guard !query.isEmpty else { throw Self.usage("jot search <text> [--json]") }
         let contents = try folder.read()
         var matches: [Match] = []
-        var result = Result(errors: Self.warning(contents))
+        var result = Self.partial(contents)
         for (at, note) in contents.notes.enumerated() {
             for (number, text) in note.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated()
             where text.range(of: query, options: .caseInsensitive) != nil {
@@ -180,8 +184,16 @@ struct JotCommand {
         }
         if json { result.output = Self.encode(matches) }
         // As grep does, so that a script can ask.
-        if matches.isEmpty { result.code = Failure.Code.notFound.rawValue }
+        if matches.isEmpty, result.code == 0 { result.code = Failure.Code.notFound.rawValue }
         return result
+    }
+
+    /// What a list of notes starts from: a failure when some could not be
+    /// looked at, so that a script does not take a part for the whole.
+    private static func partial(_ contents: NotesFolder.Contents) -> Result {
+        guard contents.downloading > 0 else { return Result(errors: warning(contents)) }
+        return Result(errors: "jot: \(stillDownloading(contents.downloading, "this is not all of them").message)\n",
+                      code: Failure.Code.busy.rawValue)
     }
 
     /// Fields with tabs between them, for `cut`. Cut to the window's width for
@@ -207,14 +219,17 @@ struct JotCommand {
 
     /// The one note `name` means: its id, its whole title, its number in
     /// `jot list`, or the start of its title. Throws when there are several,
-    /// and never takes the likeliest.
-    static func find(_ name: String, in notes: [Note]) throws -> Int {
+    /// and never takes the likeliest. With notes still `downloading` only an id
+    /// is sure: a title could fit one of those too, and they shift the numbers.
+    static func find(_ name: String, in notes: [Note], downloading: Int = 0) throws -> Int {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw Failure(.usage, "which note? The name is empty.") }
         if let id = UUID(uuidString: name) {
-            guard let at = notes.firstIndex(where: { $0.id == id }) else { throw Failure(.notFound, "no note has the id \(name).") }
-            return at
+            if let at = notes.firstIndex(where: { $0.id == id }) { return at }
+            guard downloading == 0 else { throw stillDownloading(downloading, "that one may be among them") }
+            throw Failure(.notFound, "no note has the id \(name).")
         }
+        guard downloading == 0 else { throw stillDownloading(downloading, "“\(oneLine(name))” may be among them") }
         func same(_ title: String) -> Bool { title.compare(name, options: .caseInsensitive) == .orderedSame }
 
         var found = notes.indices.filter { same(notes[$0].title) }
@@ -234,6 +249,11 @@ struct JotCommand {
         let more = found.count > 20 ? ["  and \(found.count - 20) more"] : []
         throw Failure(.ambiguous, (["“\(oneLine(name))” could be any of \(found.count) notes. Use the id:"] + shown + more)
             .joined(separator: "\n"))
+    }
+
+    private static func stillDownloading(_ count: Int, _ meaning: String) -> Failure {
+        let notes = StorageProblem.downloading(count).message.dropLast()
+        return Failure(.busy, "\(notes), and \(meaning). Try again in a moment.")
     }
 
     // MARK: - Arguments and input
@@ -360,7 +380,8 @@ struct JotCommand {
         -- ends the options, for text that starts with dashes.
 
         Exit codes: 0 done, 1 nothing found, 2 several notes fit, 64 wrong usage,
-        69 notes can't be opened, 74 not saved, 75 busy, try again.
+        69 notes can't be opened, 74 not saved, 75 busy or still downloading from
+        iCloud, try again.
 
         JOT_NOTES_FILE=/some/folder/notes.json uses the notes in /some/folder instead.
 

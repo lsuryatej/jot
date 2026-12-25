@@ -9,6 +9,7 @@ struct Failure: Error, Equatable {
         case usage = 64
         case unavailable = 69
         case notSaved = 74
+        /// Also when iCloud has not downloaded what the command needs.
         case busy = 75
     }
     var code: Code
@@ -28,9 +29,15 @@ struct Failure: Error, Equatable {
 struct NotesFolder {
     /// `notes.json`, which everything else is found from. See `NoteStore`.
     let notesFile: URL
+    /// How long to wait for notes that are only in iCloud.
+    var patience: TimeInterval = 10
+    /// Called once if that takes long enough for somebody to wonder.
+    var onWait: () -> Void = {}
 
     struct Contents {
         var notes: [Note]
+        /// How many more there are that iCloud has not downloaded.
+        var downloading = 0
         let store: NoteStore
         /// Something the user should know that did not stop the command.
         var warning: String?
@@ -39,7 +46,7 @@ struct NotesFolder {
     // MARK: - Reading and changing
 
     func read() throws -> Contents {
-        _ = try locate()
+        waitForCloud(try locate())
         return try load()
     }
 
@@ -47,10 +54,15 @@ struct NotesFolder {
     /// lock: the app cannot save in between, so what `body` saw is what it
     /// changes. Returns the note `body` picked, as it was saved.
     ///
+    /// `body` is also told how many notes are missing from the list because
+    /// iCloud has not downloaded them.
+    ///
     /// Read any input before calling this. The app waits for the lock too.
-    func change(_ body: (inout [Note]) throws -> Note) throws -> (note: Note, contents: Contents) {
+    func change(_ body: (inout [Note], _ downloading: Int) throws -> Note) throws -> (note: Note, contents: Contents) {
         for _ in 0..<3 {
             let folder = try locate()
+            // Before taking the lock, or the app could not save meanwhile.
+            waitForCloud(folder)
             let done: (Note, Contents)? = try NoteLibrary.exclusively(folder) { isLocked in
                 guard isLocked else {
                     throw Failure(.busy, "something else is using the notes folder. Nothing was changed; try again.")
@@ -58,7 +70,7 @@ struct NotesFolder {
                 // Moved to another folder while this waited.
                 guard try locate() == folder else { return nil }
                 var contents = try load()
-                let note = try body(&contents.notes)
+                let note = try body(&contents.notes, contents.downloading)
                 return (try save(note, in: &contents), contents)
             }
             if let done { return done }
@@ -66,12 +78,35 @@ struct NotesFolder {
         throw Failure(.busy, "the notes folder is being moved. Nothing was changed; try again.")
     }
 
+    /// macOS can take a file in iCloud Drive off this Mac to save space.
+    /// Asks for the ones that are gone and gives them a moment to arrive.
+    private func waitForCloud(_ folder: URL) {
+        let library = NoteLibrary(folder: folder, createsFolder: false)
+        guard library.isWaitingForCloud(asking: true) else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        var hasSaid = false
+        while true {
+            let waited = ProcessInfo.processInfo.systemUptime - start
+            guard waited < patience else { return }
+            if waited > 1, !hasSaid { hasSaid = true; onWait() }
+            usleep(100_000)
+            if !library.isWaitingForCloud(asking: false) { return }
+        }
+    }
+
     private func load() throws -> Contents {
         let store = NoteStore(fileURL: notesFile, allowsLegacyMigration: false)
         let notes = store.load(backingUp: false).filter { !$0.isBlank }
-        if case .folderUnavailable(let path)? = store.problem { throw Self.cannotOpen(path) }
+        if case .folderUnavailable(let path)? = store.problem {
+            // Without its index the folder is not opened at all.
+            guard !NoteLibrary(folder: URL(fileURLWithPath: path, isDirectory: true), createsFolder: false)
+                .isWaitingForCloud(asking: true) else {
+                throw Failure(.busy, "your notes are still downloading from iCloud. Nothing was changed; try again in a moment.")
+            }
+            throw Self.cannotOpen(path)
+        }
         guard store.notesFolder != nil else { throw Self.openJotFirst }
-        return Contents(notes: notes, store: store, warning: store.problem?.message)
+        return Contents(notes: notes, downloading: store.downloading.count, store: store, warning: store.problem?.message)
     }
 
     private func save(_ note: Note, in contents: inout Contents) throws -> Note {

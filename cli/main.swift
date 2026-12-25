@@ -33,7 +33,9 @@ func terminalWidth() -> Int? {
 
 let isInTerminal = isatty(STDIN_FILENO) != 0 || isatty(STDERR_FILENO) != 0
 let command = JotCommand(
-    folder: NotesFolder(notesFile: NoteStore.defaultFileURL()),
+    folder: NotesFolder(notesFile: NoteStore.defaultFileURL(), onWait: {
+        if isatty(STDERR_FILENO) != 0 { FileHandle.standardError.write(Data("Waiting for iCloud…\n".utf8)) }
+    }),
     width: terminalWidth(),
     readInput: standardInput,
     link: CommandLink(

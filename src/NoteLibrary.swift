@@ -292,6 +292,15 @@ final class NoteLibrary {
         return true
     }
 
+    /// Whether iCloud still has to download a note here, or the index.
+    /// `asking` starts the downloads.
+    func isWaitingForCloud(asking: Bool) -> Bool {
+        let missing = ((try? listFiles()) ?? [:]).filter { !$0.value.isDownloaded }.map { url($0.key) }
+            + (Self.info(at: indexURL)?.isDownloaded == false ? [indexURL] : [])
+        if asking { for file in missing { try? FileManager.default.startDownloadingUbiquitousItem(at: file) } }
+        return !missing.isEmpty
+    }
+
     // MARK: - Looking for outside changes
 
     /// Compares the folder with `notes`, the list as Jot has it now.
