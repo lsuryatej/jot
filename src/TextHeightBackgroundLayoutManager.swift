@@ -79,6 +79,24 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
         return best?.index
     }
 
+    /// Every one of `lineFragments` that one incoming wash rect covers.
+    ///
+    /// One rect is not one line. As with a selection, AppKit describes a long
+    /// wash with at most three rects: the first line, one block for every
+    /// whole line in between, and the last. Issue #24 again: the block went to
+    /// a single line, so a highlight over four lines or more was left bare in
+    /// the middle. "Covers" is half a fragment, as in `selectionRect`, so a
+    /// neighbour that rounding pokes into does not count.
+    static func coveredFragments(for rect: NSRect, among lineFragments: [NSRect], containerInset: NSSize) -> [Int] {
+        let covered = lineFragments.indices.filter { index in
+            let fragment = lineFragments[index].offsetBy(dx: containerInset.width, dy: containerInset.height)
+            let overlap = min(rect.maxY, fragment.maxY) - max(rect.minY, fragment.minY)
+            return fragment.height > 0 && overlap >= fragment.height / 2 && fragment.intersects(rect)
+        }
+        if !covered.isEmpty { return covered }
+        return owningFragment(for: rect, among: lineFragments, containerInset: containerInset).map { [$0] } ?? []
+    }
+
     /// Whether one background call is a `.backgroundColor` attribute run —
     /// this class's entire reason to exist — rather than the text selection,
     /// which AppKit fills through the very same method.
@@ -139,28 +157,25 @@ final class TextHeightBackgroundLayoutManager: NSLayoutManager {
         }
 
         var output: [NSRect] = []
+        let lines = fragments.map(\.rect)
         for rect in rects {
-            var corrected = rect
-            // One rect per line fragment, matched to the fragment it overlaps
-            // most. See `owningFragment` for why "the first it touches" is
-            // wrong. The font is the run's on *this* line, not one font read
-            // once for the whole call: a wash reaching a second line (a
-            // wrapped span, or a run crossing from a heading into body text)
-            // used to be sized everywhere off the first character, and inline
-            // code makes the same mistake within a single line.
-            if let index = Self.owningFragment(for: rect, among: fragments.map(\.rect), containerInset: inset),
-               let font = self.font(forGlyphRange: fragments[index].glyphs, clampedTo: charRange),
-               let fitted = Self.backgroundRect(
-                   for: rect,
-                   lineFragment: fragments[index].rect,
-                   baselineOffset: self.location(forGlyphAt: fragments[index].glyphs.location).y,
-                   containerInset: inset,
-                   font: font
-               ) {
-                corrected = fitted
+            // One wash per line the rect covers. The font is the run's on
+            // *that* line, not one font read once for the whole call: a wash
+            // reaching a second line (a wrapped span, or a run crossing from a
+            // heading into body text) used to be sized everywhere off the
+            // first character, and inline code makes the same mistake within a
+            // single line.
+            let fitted = Self.coveredFragments(for: rect, among: lines, containerInset: inset).compactMap { index -> NSRect? in
+                guard let font = self.font(forGlyphRange: fragments[index].glyphs, clampedTo: charRange) else { return nil }
+                return Self.backgroundRect(
+                    for: rect,
+                    lineFragment: lines[index],
+                    baselineOffset: self.location(forGlyphAt: fragments[index].glyphs.location).y,
+                    containerInset: inset,
+                    font: font
+                )
             }
-
-            output.append(corrected)
+            output += fitted.isEmpty ? [rect] : fitted
         }
         return output
     }
