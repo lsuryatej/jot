@@ -56,6 +56,18 @@ func runPanelToggleTests() {
                   "not on screen: show, whatever focus claims")
         }
 
+        suite("whether the note has the keyboard, when macOS and AppKit disagree") {
+            check(AppDelegate.hasKeyboard(isKey: true, isActive: true, isInFront: true), "typing in it")
+            check(AppDelegate.hasKeyboard(isKey: true, isActive: false, isInFront: false),
+                  "typing in the floating note over another app")
+            check(!AppDelegate.hasKeyboard(isKey: false, isActive: false, isInFront: false),
+                  "another app has it (issue #8)")
+            check(!AppDelegate.hasKeyboard(isKey: false, isActive: true, isInFront: true),
+                  "another of Jot's windows has it")
+            check(AppDelegate.hasKeyboard(isKey: false, isActive: false, isInFront: true),
+                  "Jot is in front but was never told: the hot key has to hide the note, not show it forever")
+        }
+
         suite("a real panel that is visible but has lost the keyboard") {
             let (panel, fixtures) = makeHostedPanel()
             let thief = makeFocusThief()

@@ -763,7 +763,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// dismiss in the two modes that need it most.
     private var isInterfaceFocused: Bool {
         guard isInterfaceVisible else { return false }
-        return panel.isKeyWindow
+        return Self.hasKeyboard(isKey: panel.isKeyWindow, isActive: NSApp.isActive, isInFront: isInFront)
+    }
+
+    /// What macOS says, which can differ from `NSApp.isActive`. Coming back to
+    /// Jot from another app while a folder chooser was open once left Jot in
+    /// front, and typed into, without AppKit ever being told. No window counts
+    /// as key then, and activating again does nothing since Jot already is in
+    /// front, so every press of the hot key showed a note that was showing.
+    private var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
+
+    static func hasKeyboard(isKey: Bool, isActive: Bool, isInFront: Bool) -> Bool {
+        isKey || (isInFront && !isActive)
     }
 
     enum ToggleAction {
@@ -792,7 +803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// the active app, and what is typed next goes nowhere. Not while the user
     /// is in another of Jot's windows, or already somewhere else.
     private func returnFocus() {
-        guard NSApp.isActive, !staysInJot, NSApp.modalWindow == nil,
+        guard NSApp.isActive || isInFront, !staysInJot, NSApp.modalWindow == nil,
               let app = frontApp.toReturnTo else { return }
         NSApp.yieldActivation(to: app)
         app.activate(from: .current)
