@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jot · a scratchpad for your Mac</title>
-<meta name="description" content="A plain-text scratchpad for macOS that does the math in the margin. Option+A from anywhere. Free, open source, about 1 MB.">
+<meta name="description" content="A plain-text scratchpad for macOS that does the math in the margin. Option+A from anywhere. Free, open source, 1.3 MB.">
 <meta property="og:title" content="Jot · a scratchpad for your Mac">
-<meta property="og:description" content="Plain text, answers in the margin. Option+A from anywhere. Free, open source, about 1 MB.">
+<meta property="og:description" content="Plain text, answers in the margin. Option+A from anywhere. Free, open source, 1.3 MB.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://lsuryatej.github.io/jot/">
 <meta name="theme-color" content="#F7F0E1" media="(prefers-color-scheme: light)">
@@ -23,7 +23,7 @@
     document.documentElement.setAttribute("data-paper", paper);
   })();
 </script>
-<link rel="stylesheet" href="style.css?v=e903ec4f47">
+<link rel="stylesheet" href="style.css?v=6fd58632eb">
 </head>
 <body>
 
@@ -42,7 +42,7 @@
   <p class="l">press <kbd>⌥A</kbd> anywhere to open it. press it again to put it away.</p>
   <p class="l blank"></p>
 
-  <p class="l dl-line"><a class="download" id="download" data-download href="https://github.com/lsuryatej/jot/releases/latest/download/Jot.zip">↓ download for mac</a><span class="r" id="version-meta">about 1 MB</span></p>
+  <p class="l dl-line"><a class="download" id="download" data-download href="https://github.com/lsuryatej/jot/releases/latest/download/Jot.zip">↓ download for mac</a><span class="r" id="version-meta">1.3 MB</span></p>
   <p class="l"><span class="indent"></span>or <code id="brew">brew install lsuryatej/jot/jot</code><button class="r copy" id="copy-brew" type="button">copy</button></p>
   <p class="l muted"><span class="indent"></span>macOS 14 or later · free · open source · <a href="#coffee" data-open-coffee>buy me a coffee</a></p>
   <aside class="heads-up" aria-labelledby="heads-up-title">
@@ -81,9 +81,10 @@ groceries = 240
     <li class="l"><span class="mk" aria-hidden="true">- </span>paste images. <kbd>⇧⌘V</kbd> reads the text out of a screenshot<span class="r">offline</span></li>
     <li class="l"><span class="mk" aria-hidden="true">- </span><b>**bold**</b>, <mark>==highlights==</mark>, headings, and long links that shrink to their domain</li>
     <li class="l"><span class="mk" aria-hidden="true">- </span><kbd>⇧⌘F</kbd> searches every note at once</li>
+    <li class="l"><span class="mk" aria-hidden="true">- </span>automate it with <code>jot://</code> links and small javascript extensions</li>
     <li class="l"><span class="mk" aria-hidden="true">- </span>sync across devices. not yet, honestly<span class="r">someday</span></li>
   </ul>
-  <p class="l muted">it's all plain text on disk. a note still reads fine in <code>cat</code>, Obsidian or GitHub.</p>
+  <p class="l muted">it's all plain text. export a note, or all of them, as markdown for Obsidian or GitHub.</p>
   <p class="l blank"></p>
 
   <h2 class="l h2"><span class="mk" aria-hidden="true">## </span>today</h2>
@@ -128,7 +129,7 @@ groceries = 240
       </thead>
       <tbody>
         <tr><th scope="row">price</th><td class="us">free</td><td>$5 once</td><td>free; $29.99 to unlock</td><td>$59 once</td></tr>
-        <tr><th scope="row">download</th><td class="us">~1 MB</td><td>n/a</td><td>n/a</td><td>~18 MB</td></tr>
+        <tr><th scope="row">download</th><td class="us">1.3 MB</td><td>n/a</td><td>n/a</td><td>~18 MB</td></tr>
         <tr><th scope="row">math with variables</th><td class="us">yes</td><td>yes</td><td>yes</td><td>yes</td></tr>
         <tr><th scope="row">units</th><td class="us">yes, offline</td><td>yes</td><td>yes</td><td>yes</td></tr>
         <tr><th scope="row">currency</th><td class="us">live rates opt&#8209;in</td><td>live, crypto</td><td>live, crypto</td><td>live by default</td></tr>
@@ -139,7 +140,7 @@ groceries = 240
         <tr><th scope="row">search every note</th><td class="us">yes</td><td>yes</td><td>n/a</td><td>yes</td></tr>
         <tr><th scope="row">links shrink</th><td class="us">yes</td><td>yes</td><td>n/a</td><td>n/a</td></tr>
         <tr><th scope="row">sync across devices</th><td class="us">no</td><td>icloud, optional</td><td>icloud, paid</td><td>icloud</td></tr>
-        <tr><th scope="row">scripting</th><td class="us">no, themes only</td><td>js, url schemes, cli</td><td>js plugins, cli</td><td>cli, url schemes</td></tr>
+        <tr><th scope="row">scripting</th><td class="us">js extensions, url scheme</td><td>js, url schemes, cli</td><td>js plugins, cli</td><td>cli, url schemes</td></tr>
         <tr><th scope="row">apple notes</th><td class="us">one&#8209;way sync</td><td>one&#8209;click export</td><td>no</td><td>no</td></tr>
         <tr><th scope="row">network</th><td class="us">1 update check a day</td><td>a switch per feature</td><td>rates; icloud if paid</td><td>live data on</td></tr>
         <tr><th scope="row">runs on</th><td class="us">mac</td><td>mac</td><td>mac, windows, linux</td><td>mac, iphone, ipad</td></tr>
@@ -147,12 +148,12 @@ groceries = 240
       </tbody>
     </table>
   </div>
-  <p class="l muted">jot doesn't win every row. no sync and no scripting, and it's new.</p>
+  <p class="l muted">jot doesn't win every row. there's no sync across devices and no command line, and it's new.</p>
   <p class="l blank"></p>
 
   <h2 class="l h2"><span class="mk" aria-hidden="true">## </span>private by default</h2>
   <p class="l">no account. no analytics. no crash reports.</p>
-  <p class="l">your notes stay on your mac, as plain text.</p>
+  <p class="l">your notes stay on your mac.</p>
   <p class="l">one anonymous update check a day, which you can turn off.</p>
   <p class="l">live currency rates stay off until you turn them on.</p>
   <p class="l blank"></p>
@@ -166,7 +167,7 @@ groceries = 240
 
   <h2 class="l h2"><span class="mk" aria-hidden="true">## </span>about</h2>
   <p class="l">made by surya, as a free, open-source app (MIT).</p>
-  <p class="l">swift and appkit, no dependencies, about a 1 MB download.</p>
+  <p class="l">swift and appkit, no dependencies, a 1.3&nbsp;MB download.</p>
   <p class="l"><a href="https://github.com/lsuryatej/jot">source</a> · <a href="https://github.com/lsuryatej/jot/issues/new">report a bug</a> · <a href="https://github.com/lsuryatej/jot#readme">full docs</a></p>
   <details class="coffee" id="coffee">
     <summary class="l"><span class="coffee-button">buy me a coffee</span> <span class="muted">if it saves you time. it's free either way.</span></summary>
@@ -183,6 +184,6 @@ groceries = 240
 
 </main>
 
-<script type="module" src="page.js?v=d9be6e74c6"></script>
+<script type="module" src="page.js?v=b578e41f18"></script>
 </body>
 </html>

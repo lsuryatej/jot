@@ -99,6 +99,7 @@ body {
   border: 0;
   padding: 0 8px;
   height: 22px;
+  line-height: 22px; /* centred in its own height, level with the title */
   border-radius: 6px;
   cursor: pointer;
   text-decoration: none;
@@ -124,6 +125,7 @@ body {
   font-size: inherit;
   font-weight: inherit;
   line-height: var(--lh);
+  text-wrap: pretty;
 }
 
 /* A line's answer, in the margin, like the app's results. */
@@ -175,6 +177,8 @@ code, kbd {
   background: var(--rule);
   border-radius: 4px;
   padding: 1px 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 kbd { background: none; border: 1px solid var(--rule); border-bottom-width: 2px; padding: 0 4px; }
 mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
@@ -271,7 +275,10 @@ b { font-weight: 700; }
 .shot img {
   display: block;
   width: 100%;
-  height: auto;
+  /* Cropped to the notes, so the list beside it isn't left with a hole. */
+  height: calc(var(--lh) * 10);
+  object-fit: cover;
+  object-position: 0 22%;
   border-radius: 12px;
   border: 1px solid var(--rule);
 }
@@ -414,6 +421,10 @@ b { font-weight: 700; }
   :root { --margin: 11ch; }
   body { font-size: 13px; }
   .note { padding-left: var(--pitch-x); padding-right: var(--pitch-x); }
+  /* Only a line with an answer gives up room for it. */
+  .l:not(:has(> .r)) { padding-right: 0; }
+  .heads-up .l { padding-right: var(--pitch-x); }
+  .l:has(> .copy) { padding-right: 6ch; }
   .pad { margin-left: calc(var(--pitch-x) * -1); }
   .modes { grid-template-columns: 1fr; }
   .shot { width: 160px; margin-top: var(--lh); }

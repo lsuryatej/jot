@@ -154,7 +154,11 @@ function renderNotes(release) {
     const heading = raw.match(/^##+\s+(.*)$/);
     const bullet = raw.match(/^(\s*)- (.*)$/);
     if (heading) {
-      lines.push(line("", [marker("### "), ...inline(heading[1].toLowerCase())]));
+      // One with no list under it would be left hanging: the last wins.
+      if (lines.at(-1)?.dataset.heading) lines.pop();
+      const title = line("", [marker("### "), ...inline(heading[1].toLowerCase())]);
+      title.dataset.heading = "1";
+      lines.push(title);
     } else if (bullet) {
       // Nested bullets keep their depth: two characters per level.
       const depth = Math.min(3, Math.floor(bullet[1].replace(/\t/g, "  ").length / 2));
@@ -163,6 +167,7 @@ function renderNotes(release) {
     }
     if (lines.length >= 12) break;
   }
+  if (lines.at(-1)?.dataset.heading) lines.pop();
   if (lines.length === 0) return;
   news.replaceChildren(...lines);
 }
@@ -180,7 +185,7 @@ async function loadRelease() {
     const version = release.tag_name;
     const zip = (release.assets || []).find((a) => a.name === "Jot.zip")
       || (release.assets || []).find((a) => /^Jot-.*\.zip$/.test(a.name));
-    const size = zip ? `${(zip.size / 1e6).toFixed(1)} MB` : "about 1 MB";
+    const size = zip ? `${(zip.size / 1e6).toFixed(1)} MB` : "1.3 MB";
     meta.textContent = `${version} · ${size}`;
     // Until a release carries the fixed-name Jot.zip, link its own archive.
     if (zip && zip.name !== "Jot.zip") {
