@@ -26,6 +26,7 @@ MainActor.assumeIsolated {
 runSettingsWindowTests()
 runCommandPaletteUITests()
 runHeaderDispatchTests()
+runHeaderWidthTests()
 runFindBarPasteTests()
 runUndoAcrossNoteSwitchTests()
 runImageResizeTests()

@@ -100,3 +100,47 @@ func runHeaderDispatchTests() {
         }
     }
 }
+
+/// Squeezed, "Checklist" and "Highlight" used to wrap one letter to a line,
+/// and the header grew down over the note. Its words turn into icons instead,
+/// so the note keeps its height at every width the panel can be given.
+func runHeaderWidthTests() {
+    MainActor.assumeIsolated {
+        suite("header: one line tall however narrow the window is") {
+            let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("jot-ui-tests-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = NoteStore(fileURL: directory.appendingPathComponent("notes.json"), allowsLegacyMigration: false)
+            store.save((1...12).map { Note(text: "Note \($0)") })
+            let notes = NotesManager(store: store, saveDebounce: 0)
+            let settings = SettingsManager(defaults: UserDefaults(suiteName: "uitest-\(UUID().uuidString)")!)
+            settings.showsHeader = true
+            // The longest font name asks for the most room.
+            notes.currentFontName = NoteFont.all.max { $0.count < $1.count }
+            let panel = FloatingPanel(rootView: ContentView(notesManager: notes, settings: settings))
+            defer { panel.orderOut(nil) }
+
+            @MainActor
+            func editorHeight(atWidth width: CGFloat) -> CGFloat? {
+                panel.setFrame(NSRect(x: 160, y: 160, width: width, height: 420), display: true)
+                pump(0.15)
+                panel.contentView?.layoutSubtreeIfNeeded()
+                @MainActor
+                func editor(in view: NSView?) -> NSScrollView? {
+                    guard let view else { return nil }
+                    if let found = view as? SwipeScrollView { return found }
+                    return view.subviews.lazy.compactMap { editor(in: $0) }.first
+                }
+                return editor(in: panel.contentView)?.frame.height
+            }
+            guard let roomy = editorHeight(atWidth: 600) else {
+                check(false, "the panel shows an editor")
+                return
+            }
+            for width in [400.0, 340, 300, 200] {
+                equal(editorHeight(atWidth: width), roomy, "\(Int(width))pt asked, \(Int(panel.frame.width))pt given: same height for the note")
+            }
+            check(panel.frame.width < 320, "and the window can still be made narrow (\(panel.frame.width))")
+        }
+    }
+}

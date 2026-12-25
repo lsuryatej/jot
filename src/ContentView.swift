@@ -242,11 +242,28 @@ struct ContentView: View {
 
     // MARK: - Header
 
+    /// One line at any width. What gives way first is what an icon can say
+    /// just as well: the two words, then the font's name. Left to wrap, the
+    /// words broke one letter to a line and the header grew over the note.
+    ///
+    /// Not `lineLimit(1)` or `fixedSize` on the words: the panel cannot be
+    /// narrower than its header, so that would have made it refuse to shrink.
     private var headerView: some View {
+        ViewThatFits(in: .horizontal) {
+            headerRow(wordsAsIcons: false, fontAsIcon: false)
+            headerRow(wordsAsIcons: true, fontAsIcon: false)
+            headerRow(wordsAsIcons: true, fontAsIcon: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
+    }
+
+    private func headerRow(wordsAsIcons: Bool, fontAsIcon: Bool) -> some View {
         HStack(spacing: 10) {
             noteNavigator
 
-            Button("Checklist") {
+            Button {
                 // Posted directly to the text view rather than routed through
                 // NSApp.sendAction's responder-chain walk — that indirection
                 // was the actual cause of a real, reported bug where a rapid
@@ -254,21 +271,25 @@ struct ContentView: View {
                 // unwrapping it. See the notification's own doc comment in
                 // PreferencesView.swift.
                 NotificationCenter.default.post(name: .jotRequestToggleChecklistFromHeader, object: nil)
+            } label: {
+                headerLabel("Checklist", symbol: "checklist", asIcon: wordsAsIcons)
             }
-            .font(.caption)
             .buttonStyle(.plain)
             .help("Toggle the checkbox on the current line or selection (⌘L)")
+            .accessibilityLabel("Checklist")
 
-            Button("Highlight") {
+            Button {
                 NotificationCenter.default.post(name: .jotRequestToggleHighlightFromHeader, object: nil)
+            } label: {
+                headerLabel("Highlight", symbol: "highlighter", asIcon: wordsAsIcons)
             }
-            .font(.caption)
             .buttonStyle(.plain)
             .help("Highlight the selection, or start a highlight at the caret (⇧⌘H)")
+            .accessibilityLabel("Highlight")
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            fontControls
+            fontControls(nameAsIcon: fontAsIcon)
 
             Button { share(notesManager.currentText) } label: {
                 Image(systemName: "square.and.arrow.up")
@@ -277,9 +298,20 @@ struct ContentView: View {
             .help("Share this note")
             .accessibilityLabel("Share note")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
+    }
+
+    @ViewBuilder
+    private func headerLabel(_ title: String, symbol: String, asIcon: Bool) -> some View {
+        if asIcon {
+            Image(systemName: symbol)
+                .font(.caption)
+                .frame(width: 16, height: 18)
+                .contentShape(Rectangle())
+        } else {
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+        }
     }
 
     // MARK: - Note navigation (issue #12, design review H1)
@@ -375,7 +407,7 @@ struct ContentView: View {
     /// saves a trip to Settings for something you reach for per note. Kept
     /// to a bare name menu and a stepper, no labels, so it sits quietly next
     /// to the Checklist/Highlight buttons rather than crowding them.
-    private var fontControls: some View {
+    private func fontControls(nameAsIcon: Bool) -> some View {
         HStack(spacing: 6) {
             Menu {
                 ForEach(NoteFont.all, id: \.self) { name in
@@ -386,12 +418,17 @@ struct ContentView: View {
                     Button("Use default") { notesManager.currentFontName = nil }
                 }
             } label: {
-                Text(settings.resolvedFontName(perNote: notesManager.currentFontName))
-                    .font(.caption)
-                    .lineLimit(1)
+                if nameAsIcon {
+                    Image(systemName: "textformat")
+                } else {
+                    Text(settings.resolvedFontName(perNote: notesManager.currentFontName))
+                        .font(.caption)
+                        .lineLimit(1)
+                }
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .accessibilityLabel("Font: \(settings.resolvedFontName(perNote: notesManager.currentFontName))")
             .help("This note's font — Settings has a separate default for new notes")
 
             Stepper(
