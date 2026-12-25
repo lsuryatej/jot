@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 // The header's Checklist and Highlight buttons used to dispatch through
 // `NSApp.sendAction(_:to: nil, from: nil)`, which walks the key window's
@@ -141,6 +142,52 @@ func runHeaderWidthTests() {
                 equal(editorHeight(atWidth: width), roomy, "\(Int(width))pt asked, \(Int(panel.frame.width))pt given: same height for the note")
             }
             check(panel.frame.width < 320, "and the window can still be made narrow (\(panel.frame.width))")
+        }
+    }
+}
+
+/// The header once offered SwiftUI three copies of itself to choose from. The
+/// font menu and stepper in them are AppKit controls that ask for a new layout
+/// whenever they are measured, so it never finished choosing: with nobody
+/// touching it, Jot used most of a processor core.
+func runHeaderIdleTests() {
+    MainActor.assumeIsolated {
+        suite("header: at rest when nobody is using it") {
+            let fixtures = makeSettingsFixtures()
+            defer { try? FileManager.default.removeItem(at: fixtures.directory) }
+            fixtures.settings.showsHeader = true
+            let panel = FloatingPanel(rootView: ContentView(notesManager: fixtures.notes, settings: fixtures.settings))
+            defer { panel.orderOut(nil) }
+            for width in [600.0, 361, 300] {
+                panel.setFrame(NSRect(x: 160, y: 160, width: width, height: 420), display: true)
+                panel.orderFront(nil)
+                pump(0.6)
+                let before = clock()
+                pump(1)
+                let used = Double(clock() - before) / Double(CLOCKS_PER_SEC)
+                check(used < 0.2, "\(Int(width))pt wide: \(used)s of processor time in a second")
+            }
+        }
+    }
+}
+
+/// The header picks words or icons from arithmetic, so the arithmetic has to
+/// match what the controls really take: too little and they are squeezed, too
+/// much and the icons come early.
+func runHeaderFitTests() {
+    MainActor.assumeIsolated {
+        suite("header: the room each version is given is the room it takes") {
+            let fixtures = makeSettingsFixtures()
+            defer { try? FileManager.default.removeItem(at: fixtures.directory) }
+            let view = ContentView(notesManager: fixtures.notes, settings: fixtures.settings)
+            for name in NoteFont.all {
+                fixtures.notes.currentFontName = name
+                let spare = HeaderFit.allCases.map { fit in
+                    fit.width(noteCount: fixtures.notes.notes.count, fontName: name)
+                        - NSHostingView(rootView: view.headerRow(fit).fixedSize()).fittingSize.width
+                }
+                check(spare.allSatisfy { (0...8).contains($0) }, "\(name): \(spare.map { Int($0) })pt to spare")
+            }
         }
     }
 }

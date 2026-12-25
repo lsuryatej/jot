@@ -27,6 +27,8 @@ struct ContentView: View {
     /// What a swipe landed on, shown briefly when the header bar is hidden
     /// and nothing else on screen says which note you are now reading.
     @State private var swipeFeedback: String?
+    /// The room the header's controls have, for choosing words or icons.
+    @State private var headerWidth: CGFloat = .infinity
     @State private var swipeFeedbackDismiss: DispatchWorkItem?
     @State private var reminderToastDismiss: DispatchWorkItem?
 
@@ -246,20 +248,30 @@ struct ContentView: View {
     /// just as well: the two words, then the font's name. Left to wrap, the
     /// words broke one letter to a line and the header grew over the note.
     ///
-    /// Not `lineLimit(1)` or `fixedSize` on the words: the panel cannot be
-    /// narrower than its header, so that would have made it refuse to shrink.
+    /// Chosen from the width rather than with `ViewThatFits`. That measures
+    /// every candidate, and the font menu and stepper are AppKit controls that
+    /// ask for a new layout when measured, so it laid the window out again on
+    /// every frame, forever.
+    ///
+    /// Its least width is the narrowest version's: the panel cannot be
+    /// narrower than its header, and has to be able to shrink past the others.
     private var headerView: some View {
-        ViewThatFits(in: .horizontal) {
-            headerRow(wordsAsIcons: false, fontAsIcon: false)
-            headerRow(wordsAsIcons: true, fontAsIcon: false)
-            headerRow(wordsAsIcons: true, fontAsIcon: true)
+        func width(of fit: HeaderFit) -> CGFloat {
+            fit.width(
+                noteCount: notesManager.notes.count,
+                fontName: settings.resolvedFontName(perNote: notesManager.currentFontName)
+            )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
+        let fit = HeaderFit.allCases.first { width(of: $0) <= headerWidth } ?? .icons
+        return headerRow(fit)
+            .frame(minWidth: width(of: .icons), maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: settings.effectiveChromeColor).opacity(0.8))
     }
 
-    private func headerRow(wordsAsIcons: Bool, fontAsIcon: Bool) -> some View {
+    func headerRow(_ fit: HeaderFit) -> some View {
         HStack(spacing: 10) {
             noteNavigator
 
@@ -272,7 +284,7 @@ struct ContentView: View {
                 // PreferencesView.swift.
                 NotificationCenter.default.post(name: .jotRequestToggleChecklistFromHeader, object: nil)
             } label: {
-                headerLabel("Checklist", symbol: "checklist", asIcon: wordsAsIcons)
+                headerLabel("Checklist", symbol: "checklist", asIcon: fit != .words)
             }
             .buttonStyle(.plain)
             .help("Toggle the checkbox on the current line or selection (⌘L)")
@@ -281,7 +293,7 @@ struct ContentView: View {
             Button {
                 NotificationCenter.default.post(name: .jotRequestToggleHighlightFromHeader, object: nil)
             } label: {
-                headerLabel("Highlight", symbol: "highlighter", asIcon: wordsAsIcons)
+                headerLabel("Highlight", symbol: "highlighter", asIcon: fit != .words)
             }
             .buttonStyle(.plain)
             .help("Highlight the selection, or start a highlight at the caret (⇧⌘H)")
@@ -289,7 +301,7 @@ struct ContentView: View {
 
             Spacer(minLength: 0)
 
-            fontControls(nameAsIcon: fontAsIcon)
+            fontControls(nameAsIcon: fit == .icons)
 
             Button { share(notesManager.currentText) } label: {
                 Image(systemName: "square.and.arrow.up")
@@ -742,4 +754,24 @@ struct VisualEffectView: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
         nsView.material = material
     }
+}
+
+/// How much of the header is spelled out, roomiest first.
+enum HeaderFit: CaseIterable {
+    case words, iconsForWords, icons
+
+    /// The room this version needs. A little generous, and checked against the
+    /// real controls in `tests/ui/HeaderDispatchTests.swift`.
+    func width(noteCount: Int, fontName: String) -> CGFloat {
+        let caption = NSFont.preferredFont(forTextStyle: .caption1)
+        func text(_ string: String) -> CGFloat { (string as NSString).size(withAttributes: [.font: caption]).width }
+        let digits = String(repeating: "8", count: String(noteCount).count)
+        let navigator = text("\(digits) of \(digits)") + 40
+        let words = self == .words ? text("Checklist") + text("Highlight") : 32
+        let font = self == .icons ? 16 : text(fontName)
+        return (navigator + words + font + text("88pt") + Self.controls).rounded(.up)
+    }
+
+    /// The gaps, the font menu's arrow, the stepper and the share button.
+    private static let controls: CGFloat = 114
 }
