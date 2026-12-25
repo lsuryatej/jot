@@ -461,6 +461,11 @@ final class ChecklistTextView: NSTextView {
             layoutManager.ensureLayout(for: textContainer)
         }
         sizeToFit()
+        // Everything below measures from the text view starting at 0. Attached
+        // to a scroll view that has no size yet, it can be pushed up by about
+        // its first note's height, and every note then opens that far past
+        // its own start (#12).
+        if frame.minY != 0 { setFrameOrigin(NSPoint(x: frame.minX, y: 0)) }
         let clip = scrollView.contentView
         let top = -clip.contentInsets.top
         let bottom = max(top, frame.height - clip.bounds.height + clip.contentInsets.bottom)
