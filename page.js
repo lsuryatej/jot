@@ -185,7 +185,7 @@ async function loadRelease() {
     const version = release.tag_name;
     const zip = (release.assets || []).find((a) => a.name === "Jot.zip")
       || (release.assets || []).find((a) => /^Jot-.*\.zip$/.test(a.name));
-    const size = zip ? `${(zip.size / 1e6).toFixed(1)} MB` : "1.3 MB";
+    const size = zip ? `${(zip.size / 1e6).toFixed(1)} MB` : "2.3 MB";
     meta.textContent = `${version} · ${size}`;
     // Until a release carries the fixed-name Jot.zip, link its own archive.
     if (zip && zip.name !== "Jot.zip") {
