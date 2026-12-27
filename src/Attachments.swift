@@ -1,65 +1,20 @@
 import Foundation
 import AppKit
 
-/// An inline image reference found in note text.
-struct ImageReference: Equatable {
-    /// Display width in points. Nil means "use the natural size, capped".
-    var width: CGFloat?
-    /// Path relative to the attachments directory.
-    var path: String
-    /// Range of the whole `![320](path)` run within its line.
-    var range: NSRange
-}
+/// The image files themselves: where they are, reading and writing them.
+/// The markdown that points at them is in `ImageReference.swift`.
+extension Attachments {
+    /// The folder image paths are relative to.
+    ///
+    /// The notes folder once notes live in one; until then (a migration that
+    /// did not verify, a test with only `JOT_NOTES_FILE` set) the directory
+    /// `notes.json` is in, which is where 1.7 kept them.
+    static var baseURL: URL {
+        NoteStore.activeNotesFolder ?? NoteStore.defaultFileURL().deletingLastPathComponent()
+    }
 
-/// Images live as files; notes keep a markdown reference to them.
-///
-/// The alternative was putting NSTextAttachments into the text storage, which
-/// would mean the document is no longer the thing on disk — and this app has
-/// already lost notes once to a mismatch between the two. A markdown line is
-/// still something you can read in `cat`, and it is the same syntax Obsidian
-/// uses, so exported notes keep working.
-enum Attachments {
-    static let directoryName = "Attachments"
-
-    /// `![320](Attachments/uuid.png)` — a numeric alt text is a display width,
-    /// matching Obsidian's convention.
-    private static let pattern = try? NSRegularExpression(
-        pattern: "!\\[([0-9]*)\\]\\(([^)]+)\\)"
-    )
-
-    static func directoryURL(base: URL = NoteStore.defaultFileURL().deletingLastPathComponent()) -> URL {
+    static func directoryURL(base: URL = Attachments.baseURL) -> URL {
         base.appendingPathComponent(directoryName, isDirectory: true)
-    }
-
-    static func references(in line: String) -> [ImageReference] {
-        guard let pattern else { return [] }
-        let ns = line as NSString
-        return pattern.matches(in: line, range: NSRange(location: 0, length: ns.length)).map { match in
-            let widthText = ns.substring(with: match.range(at: 1))
-            return ImageReference(
-                width: widthText.isEmpty ? nil : CGFloat(Double(widthText) ?? 0),
-                path: ns.substring(with: match.range(at: 2)),
-                range: match.range
-            )
-        }
-    }
-
-    static func markdown(path: String, width: CGFloat?) -> String {
-        let widthText = width.map { String(Int($0.rounded())) } ?? ""
-        return "![\(widthText)](\(path))"
-    }
-
-    /// Rewrites the width of the reference at `range` without disturbing
-    /// anything else on the line.
-    static func settingWidth(_ width: CGFloat, on line: String, at range: NSRange) -> String? {
-        let ns = line as NSString
-        guard range.location >= 0, range.location + range.length <= ns.length else { return nil }
-        let existing = references(in: ns.substring(with: range))
-        guard let reference = existing.first else { return nil }
-        return ns.replacingCharacters(
-            in: range,
-            with: markdown(path: reference.path, width: max(48, width))
-        )
     }
 
     // MARK: - Writing
@@ -80,8 +35,13 @@ enum Attachments {
         return "\(directoryName)/\(name)"
     }
 
-    static func image(at path: String, in base: URL = NoteStore.defaultFileURL().deletingLastPathComponent()) -> NSImage? {
-        NSImage(contentsOf: base.appendingPathComponent(path))
+    static func image(at path: String, in base: URL = Attachments.baseURL) -> NSImage? {
+        if let image = NSImage(contentsOf: base.appendingPathComponent(path)) { return image }
+        // An image added by 1.7 after this version copied the folder is only
+        // in the old place. A backup can bring back a note that points at one.
+        let old = NoteStore.defaultFileURL().deletingLastPathComponent()
+        guard old != base, NoteStore.activeNotesFolder == base else { return nil }
+        return NSImage(contentsOf: old.appendingPathComponent(path))
     }
 
     /// Natural display width for a freshly pasted image, capped so a screenshot

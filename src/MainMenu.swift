@@ -14,6 +14,7 @@ enum MainMenu {
         newNoteAction: Selector,
         deleteNoteAction: Selector,
         globalSearchAction: Selector,
+        commandPaletteAction: Selector,
         moveNoteUpAction: Selector,
         moveNoteDownAction: Selector,
         nextNoteAction: Selector,
@@ -48,7 +49,9 @@ enum MainMenu {
             toggleHighlightAction: toggleHighlightAction,
             textSizeAction: textSizeAction
         ))
-        mainMenu.addItem(viewMenuItem(target: target, toggleChromeAction: toggleChromeAction))
+        mainMenu.addItem(viewMenuItem(
+            target: target, commandPaletteAction: commandPaletteAction, toggleChromeAction: toggleChromeAction
+        ))
         mainMenu.addItem(windowMenuItem())
         mainMenu.addItem(helpMenuItem(target: target, showHelpAction: showHelpAction))
         return mainMenu
@@ -137,13 +140,18 @@ enum MainMenu {
         return UpdateItemState(title: "Check for Updates…", isEnabled: true, action: .check)
     }
 
-    private static func viewMenuItem(target: AnyObject, toggleChromeAction: Selector) -> NSMenuItem {
+    private static func viewMenuItem(target: AnyObject, commandPaletteAction: Selector, toggleChromeAction: Selector) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "View")
 
         // Retitled Show/Hide by `validateMenuItem` in AppDelegate, which can
         // read the settings; this initial title is what it says before the
         // menu first opens.
+        let palette = NSMenuItem(title: "Command Palette…", action: commandPaletteAction, keyEquivalent: "k")
+        palette.target = target
+        menu.addItem(palette)
+        menu.addItem(.separator())
+
         let toggle = NSMenuItem(title: "Hide Header & Footer", action: toggleChromeAction, keyEquivalent: "/")
         toggle.target = target
         menu.addItem(toggle)

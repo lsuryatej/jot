@@ -47,8 +47,15 @@ func makeManager(seed: [String]? = nil, reminderScheduler: ReminderScheduling = 
         .appendingPathComponent("stickynotes-tests-\(UUID().uuidString)")
         .appendingPathComponent("notes.json")
     let store = NoteStore(fileURL: url, allowsLegacyMigration: false)
-    if let seed { store.save(seed.map { Note(text: $0) }) }
-    return NotesManager(store: store, saveDebounce: 0, reminderScheduler: reminderScheduler)
+    let seeded = (seed ?? []).map { Note(text: $0) }
+    store.save(seeded)
+    let manager = NotesManager(store: store, saveDebounce: 0, reminderScheduler: reminderScheduler)
+    // Blank notes have no file, so they do not come back from disk.
+    if seeded.contains(where: \.isBlank) {
+        manager.notes = seeded
+        manager.currentIndex = seeded.count - 1
+    }
+    return manager
 }
 
 func runAllTests() {
@@ -1600,7 +1607,12 @@ func runAllTests() {
         equal(store.load().map(\.text), ["alpha", "bravo"], "round trip")
 
         store.save([])
-        equal(store.load().map(\.text), [""], "empty input never yields an unaddressable array")
+        equal(store.load().map(\.text), ["alpha", "bravo"], "an empty list does not empty the folder")
+
+        let fresh = NoteStore(fileURL: url.deletingLastPathComponent().appendingPathComponent("other/notes.json"),
+                              allowsLegacyMigration: false)
+        fresh.save([])
+        equal(fresh.load().map(\.text), [""], "empty input never yields an unaddressable array")
     }
 
     suite("loading takes a backup of what was already on disk") {
@@ -1616,7 +1628,7 @@ func runAllTests() {
 
         // Simulate the clobber that cost a note during development.
         store.save([Note()])
-        equal(store.load().map(\.text), [""], "live file is now empty")
+        equal(store.load().map(\.text), ["important"], "which no longer reaches the file: nothing said to delete it")
 
         let recovered = (try? JSONDecoder().decode([Note].self, from: Data(contentsOf: store.backupFileURL)))?.map(\.text)
         equal(recovered, ["important"], "backup still holds the real content")

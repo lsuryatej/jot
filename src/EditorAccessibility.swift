@@ -256,6 +256,25 @@ extension ChecklistTextView: NSAccessibilityCustomRotorItemSearchDelegate {
         super.accessibilityCustomRotors() + [NSAccessibilityCustomRotor(label: "Results", itemSearchDelegate: self)]
     }
 
+    /// Clicking a result copies it, but the margin is only drawn, so there is
+    /// nothing there for VoiceOver to press. The caret's line offers the same
+    /// thing as an action (VO-Cmd-Space), which is where the rotor leads.
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let inherited = super.accessibilityCustomActions()
+        guard let result = caretLineMathResult else { return inherited }
+        let copy = NSAccessibilityCustomAction(name: "Copy result \(result.text)") { [weak self] in
+            guard let self, let result = self.caretLineMathResult else { return false }
+            self.copyMathResult(result.text, onLineAt: result.lineRange.location)
+            return true
+        }
+        return (inherited ?? []) + [copy]
+    }
+
+    private var caretLineMathResult: SpokenMathResult? {
+        let line = contentRange(forLineAt: selectedRange().location)
+        return spokenMathResults.first { !$0.isHint && $0.lineRange.location == line.location }
+    }
+
     /// The "Results" rotor: VO-U, then arrow to Results, steps through every
     /// line with a drawn result, reading "line 4 equals 48" and moving the
     /// VoiceOver cursor to that line.

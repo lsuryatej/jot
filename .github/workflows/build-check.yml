@@ -26,3 +26,6 @@ jobs:
 
       - name: Headless tests
         run: ./test.sh
+
+      - name: Command-line tool
+        run: ./tests/cli-check.sh

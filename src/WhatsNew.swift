@@ -28,6 +28,32 @@ enum WhatsNew {
     /// Release notes by feature version. A feature release with no entry here
     /// shows nothing.
     static let releases: [String: [Item]] = [
+        "2.0": [
+            Item(symbol: "command",
+                 title: "Command palette  \u{2318}K",
+                 detail: "Find any note or command by typing a few letters of its name."),
+            Item(symbol: "folder",
+                 title: "Your notes are Markdown files",
+                 detail: "One file per note, in a folder you can move in Settings, Privacy & Sync. Edit them anywhere and Jot keeps up."),
+            Item(symbol: "link.badge.plus",
+                 title: "Notes tied to what you are doing",
+                 detail: "Tie a note to an app, website or folder from the right-click menu, and the shortcut opens it when you are there."),
+            Item(symbol: "pin",
+                 title: "Pinned notes and today's note",
+                 detail: "Pin up to nine notes to \u{2318}1 to \u{2318}9. Today's Note starts one headed with the date."),
+            Item(symbol: "function",
+                 title: "More math",
+                 detail: "Durations, dates, time zones, prev, and totals by tag such as total #food. Click a result to copy it."),
+            Item(symbol: "chevron.left.forwardslash.chevron.right",
+                 title: "Code blocks",
+                 detail: "Put code between lines of three backticks. Name the language to colour it."),
+            Item(symbol: "terminal",
+                 title: "The jot command",
+                 detail: "Add to, list and search notes from a terminal. Turn it on in Settings, General."),
+            Item(symbol: "list.number",
+                 title: "Lists are numbers only",
+                 detail: "Lines starting a. or iv. are ordinary text now. What you already wrote is unchanged."),
+        ],
         "1.7": [
             Item(symbol: "trash",
                  title: "Recently Deleted",

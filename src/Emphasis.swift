@@ -106,6 +106,8 @@ struct Emphasis: Equatable {
     /// - Whitespace at the ends of each line's part is left outside: the
     ///   parser needs a non-space character just inside each marker.
     /// - Inline code is never styled; a selection reaching over code skips it.
+    ///   So does one reaching over a fenced code block, and inside one this
+    ///   does nothing.
     ///
     /// With no selection:
     /// - A caret inside a rendered span of the same kind unwraps that span.
@@ -128,14 +130,19 @@ struct Emphasis: Equatable {
         let marker = kind == .strong ? "**" : "*"
         let markerLength = (marker as NSString).length
         guard selection.location >= 0, NSMaxRange(selection) <= text.length else { return nil }
+        let fences = CodeFence.fences(in: text)
+        func restyle(_ kind: Kind, in text: NSString, selection: NSRange, caret: Int?) -> ToggleEdit? {
+            Self.restyle(kind, in: text, fences: fences, selection: selection, caret: caret)
+        }
 
         if selection.length > 0 {
             return restyle(kind, in: text, selection: selection, caret: nil)
         }
 
         let caret = selection.location
+        guard !fences.contains(where: { $0.touches(caret) }) else { return nil }
         // Unwrap the span the caret sits in.
-        let enclosing = matches(in: text).first { span in
+        let enclosing = matches(in: CodeFence.masked(text, fences: fences)).first { span in
             span.kind == kind && caret > span.range.location && caret < NSMaxRange(span.range)
         }
         if let span = enclosing {
@@ -281,7 +288,7 @@ struct Emphasis: Equatable {
 
     /// The selection path of `toggle`, also used for the word under a caret
     /// (`caret` set, so the caret's place is what gets carried over).
-    private static func restyle(_ kind: Kind, in text: NSString, selection: NSRange, caret: Int?) -> ToggleEdit? {
+    private static func restyle(_ kind: Kind, in text: NSString, fences: [CodeFence], selection: NSRange, caret: Int?) -> ToggleEdit? {
         struct Work {
             let lineStart: Int
             let line: StyledLine
@@ -290,7 +297,7 @@ struct Emphasis: Equatable {
             let isMath: Bool
         }
 
-        let rendered = matches(in: text).filter { $0.kind != .code }
+        let rendered = matches(in: CodeFence.masked(text, fences: fences)).filter { $0.kind != .code }
         var work: [Work] = []
         var lineStart = text.lineRange(for: NSRange(location: selection.location, length: 0)).location
         while true {
@@ -300,7 +307,7 @@ struct Emphasis: Equatable {
             let bodyStart = start + bodyOffset(of: lineText as String)
             let low = max(selection.location, bodyStart)
             let high = min(NSMaxRange(selection), contentsEnd)
-            if high > low {
+            if high > low, !fences.contains(where: { $0.touches(start) }) {
                 let local = trimmingWhitespace(NSRange(location: low - start, length: high - low), in: lineText)
                 if local.length > 0 {
                     let line = StyledLine(lineText)

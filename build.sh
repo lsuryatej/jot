@@ -32,9 +32,30 @@ echo "Toolchain: $DEVELOPER_DIR"
 # The bundle is build output. Assemble it from scratch every time so a stale
 # binary or signature can never survive a rebuild.
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp resources/Info.plist "$APP/Contents/Info.plist"
 cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+# The command-line tool, with only the parts of the app that need no window.
+# Built at the same time as the app, which takes far longer. In Helpers because
+# MacOS/jot and MacOS/Jot are the same file on most Macs.
+"$SWIFTC" \
+    -sdk "$SDK" \
+    -target arm64-apple-macos14.0 \
+    -O \
+    cli/*.swift \
+    src/Note.swift \
+    src/NoteContext.swift \
+    src/DailyNote.swift \
+    src/CommandLink.swift \
+    src/Headings.swift \
+    src/ImageReference.swift \
+    src/NoteExporter.swift \
+    src/NoteLibrary.swift \
+    src/NoteStore.swift \
+    -o "$APP/Contents/Helpers/jot" &
+CLI_BUILD=$!
+trap 'kill "$CLI_BUILD" 2>/dev/null || true' EXIT
 
 "$SWIFTC" \
     -sdk "$SDK" \
@@ -43,8 +64,15 @@ cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
     src/*.swift \
     -o "$APP/Contents/MacOS/Jot"
 
-# Ad-hoc sign (required on Apple Silicon) and clear the quarantine flag.
+wait "$CLI_BUILD"
+trap - EXIT
+
+# Ad-hoc sign (required on Apple Silicon) and clear the quarantine flag. The
+# tool first: the app's signature covers it, and signing it later would break
+# that.
+codesign --force --sign - --identifier "$BUNDLE_ID.cli" "$APP/Contents/Helpers/jot"
 codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
 xattr -cr "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "Build complete. Run 'open $APP' to launch."

@@ -15,6 +15,8 @@ extension Notification.Name {
     /// "Search All Notes" item; observed by ContentView, which owns the
     /// overlay's visibility state.
     static let jotRequestGlobalSearch = Notification.Name("JotRequestGlobalSearch")
+    /// Cmd+1 to 9. The object is the number.
+    static let jotRequestPinnedNote = Notification.Name("JotRequestPinnedNote")
     /// Posted by the text view's Option-Cmd-Up / Option-Cmd-Down handling; observed
     /// by AppDelegate, which owns the one NotesManager and can see whether the
     /// panel is visible at all.
@@ -114,6 +116,8 @@ struct SettingsPaneView: View {
     let category: SettingsCategory
     @ObservedObject var settings: SettingsManager
     @ObservedObject var notesManager: NotesManager
+    /// What installing the `jot` command said.
+    @State private var commandLinkMessage: String?
 
     /// The font picker edits whichever note is currently open, not the app-wide
     /// default — so changing it on one note no longer changes every other one.
@@ -193,9 +197,38 @@ struct SettingsPaneView: View {
                 Text("Shows and hides the note from anywhere.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Picker("Start a new note", selection: $settings.freshNoteDelay) {
+                    ForEach(FreshNote.Delay.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Text("When Jot has been hidden this long, the shortcut opens a blank note. A note tied to the app, website or folder you are in still comes first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+
+            commandLineSection
         }
         .formStyle(.grouped)
+    }
+
+    /// Nothing in a build without the tool.
+    @ViewBuilder
+    private var commandLineSection: some View {
+        if let link = CommandLink.inApp() {
+            Section("Command Line") {
+                Button("Install the jot Command") {
+                    do { commandLinkMessage = try link.install(at: nil) }
+                    catch { commandLinkMessage = error.localizedDescription }
+                }
+                Text(commandLinkMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? "Lets you add to, list and search notes from a terminal. Try jot help.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - Appearance
@@ -472,6 +505,7 @@ struct SettingsPaneView: View {
                 ShortcutRow(action: "New note", combo: "⌘N")
                 ShortcutRow(action: "Next note", combo: "⌥⌘→")
                 ShortcutRow(action: "Previous note", combo: "⌥⌘←")
+                ShortcutRow(action: "Open a pinned note", combo: "⌘1 – ⌘9")
                 ShortcutRow(action: "Move note up", combo: "⌥⌘↑")
                 ShortcutRow(action: "Move note down", combo: "⌥⌘↓")
                 ShortcutRow(action: "Delete note (undo with ⌘Z)", combo: "⇧⌘⌫")
@@ -507,6 +541,7 @@ struct SettingsPaneView: View {
             }
 
             Section("App") {
+                ShortcutRow(action: "Command palette", combo: "⌘K")
                 ShortcutRow(action: "Settings", combo: "⌘,")
                 ShortcutRow(action: "Hide Jot", combo: "⌘H")
                 ShortcutRow(action: "Quit", combo: "⌘Q")
@@ -554,6 +589,30 @@ struct SettingsPaneView: View {
                 }
             }
 
+            Section("Notes Folder") {
+                if let folder = notesManager.notesFolder {
+                    LabeledContent("Location") {
+                        Text((folder.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(folder.path)
+                    }
+                }
+                HStack {
+                    Button("Move Notes Folder…") { NotesFolderPanel.move(notesManager) }
+                        .disabled(notesManager.notesFolder == nil)
+                    Button("Locate…") { NotesFolderPanel.locate(notesManager) }
+                    Button("Show in Finder") {
+                        if let folder = notesManager.notesFolder { NSWorkspace.shared.open(folder) }
+                    }
+                    .disabled(notesManager.notesFolder == nil)
+                }
+                Text("Each note is a Markdown file you can open in any editor. Changes made there show up in Jot.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("Recently Deleted") {
                 Picker("Keep deleted notes", selection: $settings.trashRetention) {
                     ForEach(TrashRetention.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -577,7 +636,13 @@ struct SettingsPaneView: View {
 
             Section("Apple Notes") {
                 Toggle("Sync notes to an Apple Notes folder", isOn: $settings.syncsToAppleNotes)
-                Text("Pushes each note into a \"Jot\" folder in Apple Notes. One direction only — edits made there are not read back. macOS will ask for permission the first time.")
+                if SettingsManager.offersTwoWaySync {
+                    Toggle("Bring back changes made in Apple Notes", isOn: $settings.syncsBothWays)
+                        .disabled(!settings.syncsToAppleNotes)
+                }
+                Text(settings.syncsBothWays
+                    ? "Keeps your notes and the \"Jot\" folder in Apple Notes the same. Deleting a note in one leaves it in the other, and a note changed in both is kept twice. Text only."
+                    : "Copies each note into a \"Jot\" folder in Apple Notes. Edits made there are not read back, and a note you edit there is left alone from then on. macOS will ask for permission the first time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

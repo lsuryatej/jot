@@ -129,6 +129,33 @@ func runNoteViewStateTests() {
         equal(textView.selectedRange(), NSRange(location: 2, length: 0), "caret restored")
     }
 
+    suite("a text view that slipped inside its scroll area is put back when a note opens (#12)") {
+        // Attaching a text view that already holds text to a scroll view with
+        // no size yet lets AppKit push it up by about the note's height
+        // (measured in 1.6.0). Every note after it then opened that far past
+        // its own start, short ones as an empty window.
+        for slip in [-22.0, -103, 40] {
+            let (scrollView, textView) = makeEditor()
+            let store = NoteViewStateStore()
+            let a = UUID(), b = UUID()
+            textView.setFrameOrigin(NSPoint(x: 0, y: slip))
+            PlainTextEditor.showNote(a, text: "# Parking Lot\n- [ ] ", leaving: nil, in: textView, states: store)
+            equal(textView.frame.minY, 0, "slip \(slip): the text starts where its scroll area does")
+            equal(scrollY(scrollView), 0, "slip \(slip): and a first visit shows its first line")
+
+            textView.setFrameOrigin(NSPoint(x: 0, y: slip))
+            PlainTextEditor.showNote(b, text: longNote("B"), leaving: a, in: textView, states: store)
+            check(caretIsVisible(textView), "slip \(slip): a long note still opens at its caret")
+            equal(scrollY(scrollView), textView.frame.height - scrollView.contentView.bounds.height,
+                  "slip \(slip): scrolled to its end and no further")
+
+            textView.setFrameOrigin(NSPoint(x: 0, y: slip))
+            store[a] = NoteViewState(selection: NSRange(location: 0, length: 0), scrollOrigin: .zero)
+            PlainTextEditor.showNote(a, text: "# Parking Lot\n- [ ] ", leaving: b, in: textView, states: store)
+            equal(scrollY(scrollView) - textView.frame.minY, 0, "slip \(slip): and coming back shows it from the top")
+        }
+    }
+
     suite("a search jump lands on the match, not the remembered spot") {
         let (scrollView, textView) = makeEditor()
         let store = NoteViewStateStore()

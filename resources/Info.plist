@@ -13,7 +13,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.7.1</string>
+	<string>2.0.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -32,7 +32,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Jot needs permission to control Notes so it can copy your notes into a Jot folder there.</string>
+	<string>Jot asks Notes to keep your notes in a Jot folder there, and asks your browser or Finder which website or folder is open so it can show the note you tied to it.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Jot</string>
 </dict>

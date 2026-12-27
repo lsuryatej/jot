@@ -15,10 +15,19 @@ struct NoteViewState: Equatable {
 /// which SwiftUI rebuilds when the display mode changes.
 final class NoteViewStateStore {
     private var states: [UUID: NoteViewState] = [:]
+    /// A note that carries on from another: new id, same text.
+    private var continues: [UUID: UUID] = [:]
 
     subscript(id: UUID) -> NoteViewState? {
-        get { states[id] }
+        get { states[id] ?? continues[id].flatMap { states[$0] } }
         set { states[id] = newValue }
+    }
+
+    /// `id` is the text that was on screen as `previous`, so it opens with the
+    /// caret where that was. Looked up when asked, not copied now: the editor
+    /// records the note it is leaving just before it opens the next one.
+    func carryOn(from previous: UUID, as id: UUID) {
+        continues[id] = previous
     }
 
     func forget(_ id: UUID) {

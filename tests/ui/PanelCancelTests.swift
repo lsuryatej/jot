@@ -27,7 +27,7 @@ private func makePanelUnderTest() -> (panel: FloatingPanel, fixtures: (settings:
 /// by the same AppKit machinery that turns it into `cancelOperation:` for a
 /// human.
 @MainActor
-private func sendKey(
+func sendKey(
     _ window: NSWindow,
     characters: String,
     charactersIgnoringModifiers: String? = nil,

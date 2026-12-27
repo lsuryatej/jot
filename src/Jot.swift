@@ -5,12 +5,12 @@ import UserNotifications
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, UNUserNotificationCenterDelegate {
-    private let settings = SettingsManager.shared
+    let settings = SettingsManager.shared
 
     /// One model shared by every container. The panel and the popover are
     /// separate hosting views, so a per-view @StateObject would give each its
     /// own note list and let the two drift apart.
-    private let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
+    let notesManager = NotesManager(trashRetention: SettingsManager.shared.trashRetention)
 
     private let hotKey = HotKeyController()
     private let appleNotes = AppleNotesSync()
@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// each, so following every debounced save would be far too chatty.
     private var pendingSync: DispatchWorkItem?
 
-    private var panel: FloatingPanel!
+    var panel: FloatingPanel!
     private var statusItem: NSStatusItem?
     private var settingsWindowController: SettingsWindowController?
     /// One strip per open stretch of the chosen edge, across every display.
@@ -40,8 +40,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// @Published sink fires once on subscribe, which would otherwise tear the
     /// interface down and rebuild it immediately after launch.
     private var appliedMode: DisplayMode?
-    private var integrations: AppIntegrations?
+    var integrations: AppIntegrations?
+    private(set) lazy var paletteRecents = PaletteRecents(defaults: settings.defaults)
+    /// Follows which app the user is in, so it has to exist before Jot first
+    /// comes to the front.
+    private let frontApp = FrontAppTracker()
+    private(set) lazy var tiedNotes = TiedNotes(
+        front: { [frontApp] in frontApp.current },
+        notes: { [notesManager] in notesManager.notes },
+        apply: { [notesManager] in notesManager.applyContexts($0) }
+    )
+    private(set) lazy var noteMenus = NoteMenus(
+        notesManager: notesManager, tiedNotes: tiedNotes,
+        target: { [weak self] in
+            guard let self else { return nil }
+            return self.settings.displayMode.isEdgeDocked ? self.focusedCardNoteID : self.notesManager.currentNoteID
+        },
+        open: { [weak self] in self?.goToNote(id: $0) }
+    )
+    /// When Jot last left the screen, or was launched. Only means anything
+    /// while it is hidden.
+    private(set) var hiddenSince = Date()
     private var cancellables: Set<AnyCancellable> = []
+    /// Settings, or another window of Jot's, if it was used since Jot last
+    /// came to the front.
+    private weak var otherWindowInUse: NSWindow?
+    private var staysInJot = false
 
     // MARK: - Lifecycle
 
@@ -53,8 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notesManager.pomodoroKeyword = settings.effectivePomodoroKeyword
         notesManager.reminderKeyword = settings.effectiveReminderKeyword
         notesManager.codeKeyword = settings.effectiveCodeKeyword
-        notesManager.onPersist = { [weak self] notes in
-            self?.scheduleAppleNotesSync(notes)
+        notesManager.onPersist = { [weak self] _ in
+            self?.scheduleAppleNotesSync()
         }
         // `willPresent` below fires for a reminder notification regardless
         // of whether this app is frontmost, as long as it's running at all
@@ -70,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             newNoteAction: #selector(newNoteFromMenu),
             deleteNoteAction: #selector(deleteNoteFromMenu(_:)),
             globalSearchAction: #selector(requestGlobalSearch),
+            commandPaletteAction: #selector(requestCommandPalette(_:)),
             moveNoteUpAction: #selector(moveNoteUp(_:)),
             moveNoteDownAction: #selector(moveNoteDown(_:)),
             nextNoteAction: #selector(nextNote(_:)),
@@ -86,6 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         panel = FloatingPanel(rootView: contentView())
         panel.delegate = self
+        panel.onHide = { [weak self] in
+            self?.hiddenSince = Date()
+            self?.noteWhetherToStay()
+        }
+        panel.onClose = { [weak self] in self?.returnFocus() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowTookKeyboard), name: NSWindow.didBecomeKeyNotification, object: nil
+        )
         panel.undoRouter = UndoRouter(notes: notesManager.noteUndoManager)
         EditorContextMenu.isAvailable = { [weak self] command, noteID in
             self?.editorCommandAvailable(command, noteID: noteID) ?? false
@@ -95,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         installStatusItem()
 
-        hotKey.onFire = { [weak self] in self?.toggleVisibility() }
+        hotKey.onFire = { [weak self] in self?.hotKeyPressed() }
         hotKey.register(settings.hotKey)
 
         observeSettings()
@@ -105,8 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             notesManager: notesManager,
             settings: settings,
             showInterface: { [weak self] in self?.showInterface() },
-            toggleVisibility: { [weak self] in self?.toggleVisibility() }
+            toggleVisibility: { [weak self] in self?.hotKeyPressed() },
+            openTodaysNote: { [weak self] in self?.openTodaysNote(nil) },
+            noteMenuItems: { [weak self] in self?.noteMenus.items() ?? [] }
         )
+        EditorContextMenu.extraItems = { [weak self] noteID in self?.noteMenus.items(for: noteID) ?? [] }
         integrations.install()
         self.integrations = integrations
 
@@ -118,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             whatsNew.map(WhatsNewWindowController.show)
         }
+        notesManager.watchNotesFolder()
         for url in pendingURLs { integrations.handle(url) }
         pendingURLs = []
 
@@ -132,6 +169,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.showInterface()
         }
     }
+
+    /// Hide Jot, and Minimize, take the window away without ordering it out.
+    func applicationDidHide(_ notification: Notification) { hiddenSince = Date() }
+    func windowDidMiniaturize(_ notification: Notification) { hiddenSince = Date() }
 
     func windowDidResize(_ notification: Notification) {
         rememberWindowedFrame()
@@ -176,6 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // yesterday's exchange rates until the next relaunch.
         CurrencyRates.refreshIfNeeded(fetchesLive: settings.fetchesLiveCurrencyRates)
         UpdateChecker.check(enabled: settings.checksForUpdates)
+        // The watcher covers changes as they happen; this covers a disk that
+        // came back, or a sync client that worked while Jot was behind it.
+        notesManager.checkForExternalChanges()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -189,29 +233,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - Apple Notes
 
-    private func scheduleAppleNotesSync(_ notes: [Note]) {
+    /// Waits for a pause, so that one sync covers a burst of saves.
+    private func scheduleAppleNotesSync(after delay: TimeInterval = 5) {
         guard settings.syncsToAppleNotes else { return }
         pendingSync?.cancel()
         let work = DispatchWorkItem {
-            Task { await self.appleNotes.sync(notes) }
+            Task { self.mention(await self.syncAppleNotes()) }
         }
         pendingSync = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Two-way sync has nothing to tell it that a note changed in Notes, so it
+    /// looks when that is likely: Jot opening, and the user leaving Notes. Not
+    /// if Notes is closed, or opening Jot would open Notes too.
+    private func checkAppleNotesForChanges() {
+        guard settings.syncsBothWays,
+              !NSRunningApplication.runningApplications(withBundleIdentifier: Self.notesBundleID).isEmpty
+        else { return }
+        scheduleAppleNotesSync(after: 1)
+    }
+
+    private static let notesBundleID = "com.apple.Notes"
+
+    private func syncAppleNotes() async -> AppleNotesSync.Result {
+        let result = await appleNotes.sync(
+            mode: settings.syncsBothWays ? .twoWay : .pushOnly,
+            notes: { await self.notesToSync() },
+            apply: { await self.applySyncEdits($0) }
+        )
+        if let problem = result.problem { NSLog("Jot: Apple Notes sync stopped: %@", problem) }
+        return result
+    }
+
+    private func notesToSync() -> [Note] { notesManager.savedNotes }
+    private func applySyncEdits(_ edits: [JotNotesEdit]) -> Set<UUID> { notesManager.applySyncEdits(edits) }
+
+    /// What a sync nobody asked for has to say: only what the user would
+    /// otherwise not know. Each note is mentioned once; see `Notice`.
+    private func mention(_ result: AppleNotesSync.Result) {
+        if let notice = result.notices.first {
+            notesManager.reminderConfirmation = result.notices.count == 1
+                ? "“\(notice.title.prefix(40))” isn’t syncing. \(notice.reason.explanation)"
+                : "\(result.notices.count) notes aren’t syncing to Apple Notes"
+        } else if result.conflicts > 0 {
+            notesManager.reminderConfirmation = "Changed here and in Apple Notes. Both versions were kept."
+        }
     }
 
     @objc func syncToAppleNotesNow(_ sender: Any?) {
-        let notes = notesManager.notes
         Task {
-            let result = await appleNotes.sync(notes)
-            await MainActor.run {
-                let alert = NSAlert()
-                alert.messageText = result.failed == 0
-                    ? "Synced to Apple Notes"
-                    : "Synced with problems"
-                alert.informativeText = "\(result.created) created, \(result.updated) updated"
-                    + (result.failed > 0 ? ", \(result.failed) failed. Check that Jot is allowed to control Notes in System Settings › Privacy & Security › Automation." : ".")
-                alert.runModal()
+            let result = await syncAppleNotes()
+            var lines = ["\(result.created) created and \(result.updated) updated in Apple Notes."]
+            if settings.syncsBothWays { lines.append("\(result.added) added and \(result.pulled) updated in Jot.") }
+            if result.conflicts > 0 { lines.append("\(result.conflicts) changed in both places. Both versions were kept.") }
+            lines += result.notices.prefix(8).map { "“\($0.title.prefix(40))” isn’t syncing. \($0.reason.explanation)" }
+            if result.notices.count > 8 { lines.append("\(result.notices.count - 8) more aren’t syncing.") }
+            if let problem = result.problem {
+                lines.append("\(problem) Check that Jot is allowed to control Notes in System Settings › Privacy & Security › Automation.")
+            } else if result.failed > 0 {
+                lines.append("\(result.failed) failed.")
             }
+            let alert = NSAlert()
+            alert.messageText = result.failed == 0 ? "Synced to Apple Notes" : "Synced with problems"
+            alert.informativeText = lines.joined(separator: "\n\n")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 
@@ -299,6 +386,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.notesManager.codeKeywordDidChange(to: self.settings.effectiveCodeKeyword)
+            }
+            .store(in: &cancellables)
+
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didDeactivateApplicationNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if app?.bundleIdentifier == Self.notesBundleID { self?.checkAppleNotesForChanges() }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .jotRequestPinnedNote)
+            .sink { [weak self] note in (note.object as? Int).map { self?.openPinnedNote($0) } }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .jotRequestCommandPalette)
+            .sink { [weak self] _ in self?.requestCommandPalette(nil) }
+            .store(in: &cancellables)
+
+        // Notes carry no dates, so this is the palette's only record of which
+        // were recent.
+        notesManager.$currentIndex
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, let id = self.notesManager.currentNoteID else { return }
+                self.paletteRecents.noteShown(id)
             }
             .store(in: &cancellables)
 
@@ -441,7 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return index
     }
 
-    private var focusedCardNoteID: UUID? {
+    var focusedCardNoteID: UUID? {
         (panel?.firstResponder as? ChecklistTextView)?.noteID
     }
 
@@ -620,7 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// A sidebar sliding away is already hidden as far as every command is
     /// concerned: the hide was asked for, so the next toggle means show and
     /// reverses the slide rather than being swallowed by it.
-    private var isInterfaceVisible: Bool {
+    var isInterfaceVisible: Bool {
         guard let panel, panel.isVisible else { return false }
         return edgeReveal.phase != .concealing
     }
@@ -650,7 +763,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// dismiss in the two modes that need it most.
     private var isInterfaceFocused: Bool {
         guard isInterfaceVisible else { return false }
-        return panel.isKeyWindow
+        return Self.hasKeyboard(isKey: panel.isKeyWindow, isActive: NSApp.isActive, isInFront: isInFront)
+    }
+
+    /// What macOS says, which can differ from `NSApp.isActive`. Coming back to
+    /// Jot from another app while a folder chooser was open once left Jot in
+    /// front, and typed into, without AppKit ever being told. No window counts
+    /// as key then, and activating again does nothing since Jot already is in
+    /// front, so every press of the hot key showed a note that was showing.
+    private var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
+
+    static func hasKeyboard(isKey: Bool, isActive: Bool, isInFront: Bool) -> Bool {
+        isKey || (isInFront && !isActive)
     }
 
     enum ToggleAction {
@@ -673,7 +797,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func showInterface() {
+    /// Back to the app the user came from, now that the note is going away.
+    ///
+    /// macOS does not do this by itself: with its only window gone Jot stays
+    /// the active app, and what is typed next goes nowhere. Not while the user
+    /// is in another of Jot's windows, or already somewhere else.
+    private func returnFocus() {
+        guard NSApp.isActive || isInFront, !staysInJot, NSApp.modalWindow == nil,
+              let app = frontApp.toReturnTo else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate(from: .current)
+    }
+
+    /// Asked before the note goes: as it does, macOS hands the keyboard to
+    /// whichever other window Jot has open, used or not.
+    private func noteWhetherToStay() { staysInJot = otherWindowInUse?.isVisible == true }
+
+    @objc private func windowTookKeyboard(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window !== panel, window.styleMask.contains(.titled)
+        else { return }
+        otherWindowInUse = window
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { otherWindowInUse = nil }
+
+    func showInterface() {
+        checkAppleNotesForChanges()
         if settings.displayMode.isEdgeDocked {
             // Already out, focus elsewhere: hand it the keyboard rather than
             // sliding it in from off screen a second time. Same distinction
@@ -861,6 +1010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func concealToEdge() {
         // Already sliding away: let that slide finish rather than cutting it.
         guard edgeReveal.phase != .concealing else { return }
+        hiddenSince = Date()
         guard let frames = edgeFrames(on: edgeScreen ?? panel.screen ?? NSScreen.main),
               let token = edgeReveal.beginConceal() else {
             hideImmediately()
@@ -982,12 +1132,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// mode, and any caller passing `animated: false`, orders out at once.
     private func hideInterface(animated: Bool = true) {
         stopEdgeAutoHide()
+        tiedNotes.cancelLookup()
         guard let panel else { return }
+        noteWhetherToStay()
         if animated, settings.displayMode.isEdgeDocked, panel.isVisible {
             concealToEdge()
         } else {
             hideImmediately()
         }
+        // Not while switching display modes, which hides and shows again.
+        if animated { returnFocus() }
     }
 
     private func hideImmediately() {
@@ -1339,11 +1493,23 @@ final class FloatingPanel: NSPanel {
         )
     }
 
+    /// Called as the window leaves the screen, however it is told to.
+    var onHide: (() -> Void)?
+
+    override func orderOut(_ sender: Any?) {
+        if isVisible { onHide?() }
+        super.orderOut(sender)
+    }
+
     // Closing must only hide. Outside Dock mode there is no Dock icon, so a real
     // close would leave the app running and reachable only by hot key.
     override func close() {
         orderOut(nil)
+        onClose?()
     }
+
+    /// Called after Escape, Cmd+W or the red button has hidden the window.
+    var onClose: (() -> Void)?
 
     /// Cmd+. must not take the note away.
     ///

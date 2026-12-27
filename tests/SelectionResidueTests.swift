@@ -220,5 +220,43 @@ func runSelectionResidueTests() {
             let corrected = fixture.manager.correctedBackgroundRects(for: incoming, charRange: word, color: color)
             check(corrected != nil && painted == corrected!, "a wash paints exactly its baseline correction")
         }
+
+        // Issue #24, second half. AppKit describes a wash the way it does a
+        // selection: the first line, one block for every whole line between,
+        // the last line. The block was put on a single line, so a highlight
+        // over four lines or more lost all but one of its middle ones.
+        let passage = "She is the grandniece of Eduardo Ugarte, who was a collaborator of Luis Buñuel and who was married "
+            + "to a daughter of Carlos Arniches.[4] She studied at the Colegio del Pilar in Madrid.[2] She enrolled into a "
+            + "licentiate degree of Philosophy and Arts at the Complutense University of Madrid, which she temporarily "
+            + "shelved,[5][6] and later resumed at the National University of Distance Education (UNED).[7]"
+        suite("a long highlight is painted on every line it covers") {
+            for multiple in [1.0, 1.2, 1.3, 1.6] {
+                var most = 0
+                for length in stride(from: 20, through: passage.utf16.count, by: 12) {
+                    let marked = (passage as NSString).substring(to: length).trimmingCharacters(in: .whitespaces)
+                    guard let fixture = ResidueFixture(text: "Born in Madrid.[3] ==\(marked)== And after.", multiple: multiple) else {
+                        check(false, "fixture came up")
+                        return
+                    }
+                    let storage = fixture.view.textStorage!
+                    let span = (storage.string as NSString).range(of: marked)
+                    guard let color = storage.attribute(.backgroundColor, at: span.location, effectiveRange: nil) as? NSColor,
+                          let font = storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont else {
+                        check(false, "the styling pass washed the passage")
+                        return
+                    }
+                    let lines = fixture.fragments(span)
+                    let painted = fixture.manager.correctedBackgroundRects(
+                        for: fixture.incoming(span), charRange: span, color: color) ?? []
+                    most = max(most, lines.count)
+                    let isRight = painted.count == lines.count && zip(painted, lines).allSatisfy { wash, line in
+                        wash.midY > line.minY && wash.midY < line.maxY
+                            && wash.height == ceil(font.ascender - font.descender)
+                    }
+                    check(isRight, "spacing \(multiple), \(lines.count) lines: one wash on each, at text height (\(painted.count) painted)")
+                }
+                check(most >= 5, "spacing \(multiple): long enough to have a block of lines in the middle (\(most))")
+            }
+        }
     }
 }

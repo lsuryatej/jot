@@ -20,6 +20,7 @@ func makeTestMainMenu() -> NSMenu {
         newNoteAction: #selector(MainMenuTestTarget.noop),
         deleteNoteAction: #selector(MainMenuTestTarget.noop),
         globalSearchAction: #selector(MainMenuTestTarget.noop),
+        commandPaletteAction: #selector(MainMenuTestTarget.noop),
         moveNoteUpAction: #selector(MainMenuTestTarget.noop),
         moveNoteDownAction: #selector(MainMenuTestTarget.noop),
         nextNoteAction: #selector(MainMenuTestTarget.noop),

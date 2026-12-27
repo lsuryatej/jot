@@ -87,6 +87,7 @@ func pump(_ seconds: Double = 0.3) {
 func click(_ window: NSWindow, at point: NSPoint) {
     reassertKey(window)
     let app = NSApplication.shared
+    let hitsText = window.contentView.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) } is NSTextView
     let phases: [(NSEvent.EventType, Int, Float)] = [
         (.leftMouseDown, 1, 1),
         (.leftMouseUp, 2, 0)
@@ -103,6 +104,17 @@ func click(_ window: NSWindow, at point: NSPoint) {
             clickCount: 1,
             pressure: pressure
         ) {
+            // A text view waits inside `mouseDown` for the button to come up,
+            // which nothing would then send: the whole suite hung when a click
+            // meant for something on top of the text reached it instead.
+            if kind == .leftMouseDown, hitsText, let up = NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+            ) {
+                app.postEvent(up, atStart: true)
+                app.sendEvent(event)
+                break
+            }
             app.sendEvent(event)
         }
     }
