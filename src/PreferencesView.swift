@@ -520,7 +520,8 @@ struct SettingsPaneView: View {
                 ShortcutRow(action: "Bigger / smaller text", combo: "⌘+ / ⌘-")
                 ShortcutRow(action: "Actual text size", combo: "⌘0")
                 ShortcutRow(action: "Nest / un-nest checklist item", combo: "⇥ / ⇧⇥")
-                ShortcutRow(action: "Move list item up / down", combo: "⌃⌘↑ / ⌃⌘↓")
+                ShortcutRow(action: "Move line or list item up / down", combo: "⌃⌘↑ / ⌃⌘↓")
+                ShortcutRow(action: "Duplicate line", combo: "⌘D")
                 ShortcutRow(action: "Read clipboard image as text (OCR)", combo: "⇧⌘V")
             }
 

@@ -56,22 +56,12 @@ extension ChecklistTextView {
             beep()
             return true
         case .moved(let edit):
-            applyListMove(edit)
+            applyLineEdit(edit, named: "Move Item")
             // Only scrolls when the item left the visible area; a move inside
             // it leaves the view exactly where it was.
             scrollRangeToVisible(selectedRange())
             return true
         }
-    }
-
-    /// One `replace`, so one undo step, with coalescing broken first so it
-    /// never merges into the typing before it.
-    private func applyListMove(_ edit: ListMove.Edit) {
-        breakUndoCoalescing()
-        replace(range: edit.range, with: edit.replacement, selecting: edit.selection)
-        undoManager?.setActionName("Move Item")
-        let edited = NSRange(location: edit.range.location, length: (edit.replacement as NSString).length)
-        applyLinkFolding(in: (string as NSString).lineRange(for: edited))
     }
 
     /// A press on a list item's marker.
@@ -176,7 +166,7 @@ extension ChecklistTextView {
         guard let edit = ListMove.move(in: string, itemAt: lineLocation, toSlot: slot, selection: selectedRange()) else {
             return false
         }
-        applyListMove(edit)
+        applyLineEdit(edit, named: "Move Item")
         return true
     }
 

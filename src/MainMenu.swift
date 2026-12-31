@@ -451,7 +451,40 @@ enum MainMenu {
 
         menu.addItem(.separator())
         menu.addItem(findMenuItem(target: target, globalSearchAction: globalSearchAction))
+        menu.addItem(linesMenuItem())
 
+        item.submenu = menu
+        return item
+    }
+
+    /// Edit › Lines. No target, like Cut and Copy: these belong to whichever
+    /// note has the keyboard. The palette runs them from here too.
+    private static func linesMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Lines", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: "Lines")
+        let groups: [[LineTools.Tool]] = [
+            [.duplicate, .moveUp, .moveDown],
+            [.sortAscending, .sortDescending],
+            [.removeDuplicates, .removeBlankLines, .trimSpaces, .join],
+            [.uppercase, .lowercase, .titleCase],
+        ]
+        for group in groups {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            for tool in group {
+                let line = NSMenuItem(title: tool.title, action: #selector(ChecklistTextView.runLineTool(_:)), keyEquivalent: "")
+                line.tag = tool.rawValue
+                switch tool {
+                case .duplicate:
+                    line.keyEquivalent = "d"
+                case .moveUp, .moveDown:
+                    line.keyEquivalent = String(UnicodeScalar(tool == .moveUp ? NSUpArrowFunctionKey : NSDownArrowFunctionKey)!)
+                    line.keyEquivalentModifierMask = [.command, .control]
+                default:
+                    break
+                }
+                menu.addItem(line)
+            }
+        }
         item.submenu = menu
         return item
     }

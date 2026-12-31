@@ -272,14 +272,15 @@ func runListMoveTests() {
         equal(view.selectedRange(), caret(6), "caret followed the item")
     }
 
-    suite("Ctrl-Cmd-Up outside a list is not claimed, and never moves the note") {
-        // Moving the note is Option-Cmd-Up/Down; Ctrl-Cmd belongs to list items.
+    suite("Ctrl-Cmd-Down outside a list moves the line, and never the note") {
+        // Moving the note is Option-Cmd-Up/Down.
         let view = makeTextView("prose\n- a")
         view.setSelectedRange(caret(1))
         var handled = false
-        let movedNote = posts(.jotRequestMoveNoteUp) { handled = chord(view, kVK_UpArrow) }
-        check(!handled && !movedNote, "passes through untouched")
-        equal(view.string, "prose\n- a", "text untouched")
+        let movedNote = posts(.jotRequestMoveNoteDown) { handled = chord(view, kVK_DownArrow) }
+        check(handled && !movedNote, "handled here")
+        equal(view.string, "- a\nprose", "the line moved")
+        equal(view.selectedRange(), caret(5), "caret and all")
     }
 
     suite("Ctrl-Cmd-Up at the top of a list beeps and does nothing else") {
@@ -302,14 +303,21 @@ func runListMoveTests() {
         equal(view.string, "- b\n- a", "moved")
     }
 
-    suite("a list move inside a code block falls through") {
+    suite("in a code note a list item is just a line") {
         let view = makeTextView("code\n- a\n- b")
+        let provider = ListUndoProvider()
+        view.delegate = provider
+        view.allowsUndo = true
         view.codeKeyword = "code"
         view.setSelectedRange(caret(11))
         var handled = false
+        provider.manager.beginUndoGrouping()
         let movedNote = posts(.jotRequestMoveNoteUp) { handled = chord(view, kVK_UpArrow) }
-        check(!handled && !movedNote, "code is not a list: nothing moves")
-        equal(view.string, "code\n- a\n- b", "untouched")
+        provider.manager.endUndoGrouping()
+        check(handled && !movedNote, "handled here")
+        equal(view.string, "code\n- b\n- a", "the line moved")
+        equal(provider.manager.undoActionName, "Move Line", "as a line, not an item")
+        view.delegate = nil
     }
 
     suite("one list move is one undo step") {

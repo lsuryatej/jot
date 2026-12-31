@@ -118,7 +118,7 @@ enum ListMove {
 
     // MARK: - Model
 
-    fileprivate struct Line {
+    struct Line {
         var text: String
         /// Location of the line's first character in the whole text.
         var start: Int
@@ -130,18 +130,18 @@ enum ListMove {
     }
 
     /// An item and the deeper lines it owns, as inclusive line indices.
-    fileprivate struct Unit: Equatable {
+    struct Unit: Equatable {
         var head: Int
         var last: Int
     }
 
     /// The siblings at one indent under one parent, top to bottom.
-    fileprivate struct Group {
+    struct Group {
         var depth: Int
         var units: [Unit]
     }
 
-    fileprivate struct Document {
+    struct Document {
         let text: NSString
         let lines: [Line]
 
@@ -161,7 +161,8 @@ enum ListMove {
                     start += length + 1
                     continue
                 }
-                let isBlank = piece.trimmingCharacters(in: .whitespaces).isEmpty
+                // Newlines too: a Windows line ending leaves its return here.
+                let isBlank = piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let ordered = OrderedList.item(in: piece)
                 let isItem = !isBlank && (Checklist.item(in: piece) != nil
                     || ordered != nil

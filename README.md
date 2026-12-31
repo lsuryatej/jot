@@ -6,7 +6,7 @@ A plain-text scratchpad for macOS. No Electron, no dependencies, no telemetry.
 ![swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-orange?logo=swift&logoColor=white)
 ![dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
 ![license](https://img.shields.io/github/license/lsuryatej/jot)
-![download size](https://img.shields.io/badge/download-~2.2MB-blue)
+![download size](https://img.shields.io/badge/download-~2.3MB-blue)
 
 Option+A summons a note from anywhere. It floats, docks to the menu bar, sits
 in a screen-edge sidebar, or lives in the Dock. Every note is a Markdown file
@@ -15,7 +15,7 @@ inline math with totals, dates, unit and currency conversion, timers,
 reminders, images, OCR, a command palette, notes tied to the app or website
 you're in, a `jot` command for the terminal, and a 30-day Recently Deleted,
 built on nothing but Swift, AppKit, and SwiftUI. No Xcode project, no package
-manager, no runtime dependency: `swiftc` compiles it directly, about a 2.2 MB
+manager, no runtime dependency: `swiftc` compiles it directly, about a 2.3 MB
 download with zero non-system libraries linked in.
 
 https://github.com/user-attachments/assets/ee0bb026-4726-4322-8937-3f7a50abe910
@@ -141,6 +141,16 @@ note.
 **Screenshot to text.** **Shift+Cmd+V** reads the image on your clipboard
 with Apple's Vision framework and inserts the text it finds. Fully offline,
 no cloud OCR service involved.
+
+**Line tools.** Paste something messy, select it and press **Cmd+K**: sort the
+lines, remove duplicates or blank lines, trim spaces, join lines, or change
+case. Sorting, removing and trimming work on the whole note when nothing is
+selected. Nested list items stay with their parent, numbered lists count on,
+and code blocks, images and links are left alone. Each is one **Cmd+Z** to
+undo. Sorting happens between blank lines and headings, which stay put.
+
+**Moving and duplicating lines.** **Ctrl+Cmd+↑/↓** moves the current line or the
+selected ones, and **Cmd+D** puts a copy below.
 
 **Counts and totals.** A footer shows live word, character, and line counts,
 and selecting text with two or more numbers in it shows their sum and
@@ -563,7 +573,8 @@ Settings → Shortcuts lists these too.
 | **Cmd+W** | Close the frontmost window: hides the note, or closes Settings |
 | **Cmd+L** | Toggle the checkbox on the current line, or every line selected |
 | **Tab** / **Shift+Tab** | Nest / un-nest a checklist item |
-| **Ctrl+Cmd+↑** / **Ctrl+Cmd+↓** (caret in a list item) | Move the item up / down, its nested items with it |
+| **Ctrl+Cmd+↑** / **Ctrl+Cmd+↓** | Move the line or selected lines up / down; a list item moves within its list, its nested items with it |
+| **Cmd+D** | Duplicate the line or selected lines |
 | **Cmd+B** / **Cmd+I** | Bold / italicise the selection or the word at the caret, again to remove |
 | **Cmd+=** (or **Cmd++**) / **Cmd+-** / **Cmd+0** | Bigger / smaller / actual text size: the current note's own size, or every card's in Screen Edge |
 | **Shift+Cmd+H** | Highlight the selection, or start one at the caret, again to remove |
@@ -731,7 +742,7 @@ File-by-file layout, what's tested where, and build-output details live in
 Most "quick note" apps on macOS are either a $5-59 indie tool (Antinote,
 Numi, Soulver) or a full Electron shell burning 150MB+ before you've typed a
 word. Jot does the scratchpad basics, math that works, images you can drop
-in, quick recall, in a download of about 2.2 MB.
+in, quick recall, in a download of about 2.3 MB.
 
 ### How it compares
 
@@ -742,7 +753,7 @@ Jot versus what they charge for.
 | | **Jot** | [Antinote](https://antinote.io/) | [Numi](https://numi.app/) | [Soulver 4](https://soulver.app/) |
 |---|---|---|---|---|
 | Price | Free, open source | $5 one-time | Free; $29.99 unlocks unlimited notes + iCloud | $59 one-time (+ optional data subscription) |
-| Size | ~2.2 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
+| Size | ~2.3 MB download, zero dependencies | Closed | Closed | ~18 MB download, closed |
 | Inline math with variables | Yes | Yes | Yes | Yes |
 | Unit conversion | Yes, offline | Yes | Yes | Yes |
 | Currency conversion | Yes, opt-in live rates | Yes, live rates, incl. crypto | Yes, live rates, incl. crypto | Yes, live by default |

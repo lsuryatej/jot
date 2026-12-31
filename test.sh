@@ -81,6 +81,7 @@ FILES=(
     src/CodeHighlighter.swift
     src/OrderedList.swift
     src/ListMove.swift
+    src/LineTools.swift
     src/KeyCombo.swift
     src/SettingsManager.swift
     src/GlassTint.swift
@@ -96,6 +97,7 @@ FILES=(
     src/EditorCodeBlocks.swift
     src/EditorFences.swift
     src/EditorLists.swift
+    src/EditorLines.swift
     src/EditorMouse.swift
     src/EditorDrawing.swift
     src/EditorCurrentLine.swift
@@ -155,6 +157,8 @@ FILES=(
     tests/VoiceOverTests.swift
     tests/ModifierMaskTests.swift
     tests/ListMoveTests.swift
+    tests/LineToolsTests.swift
+    tests/LineToolsWiringTests.swift
     tests/NoteViewStateTests.swift
     tests/FontFallbackTests.swift
     tests/SettingsWindowLogicTests.swift

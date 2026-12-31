@@ -562,7 +562,7 @@ struct Emphasis: Equatable {
 
     /// The word the caret is strictly inside, or nil when the caret is at a
     /// word's edge or not touching one.
-    private static func word(around caret: Int, in text: NSString) -> NSRange? {
+    static func word(around caret: Int, in text: NSString) -> NSRange? {
         guard caret > 0, caret < text.length,
               isWordCharacter(text.character(at: caret - 1)),
               isWordCharacter(text.character(at: caret))
