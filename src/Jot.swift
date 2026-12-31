@@ -437,6 +437,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .sink { [weak self] note in self?.deleteNote(id: note.object as? UUID) }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: .jotLineToolMessage)
+            .sink { [weak self] note in self?.notesManager.reminderConfirmation = note.object as? String }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .jotRequestTextSize)
             .sink { [weak self] note in
                 guard let raw = note.object as? String, let command = TextSizeCommand(rawValue: raw) else { return }

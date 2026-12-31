@@ -43,14 +43,18 @@ extension ChecklistTextView {
             extractTextFromClipboardImage(nil)
             return true
         }
-        // Ctrl-Cmd-Up/Down on a list item moves the item among its siblings,
-        // the Apple Notes convention. Only the focused view acts (Screen Edge
-        // mode has one per card), and only when the caret is in a list.
-        // Moving the note itself is Option-Cmd-Up/Down, below.
+        // Ctrl-Cmd-Up/Down moves the line; in a list, the item among its
+        // siblings, the Apple Notes convention. Only the focused view acts
+        // (Screen Edge mode has one per card). Moving the note itself is
+        // Option-Cmd-Up/Down, below.
         if flags == [.command, .control],
            event.keyCode == UInt16(kVK_UpArrow) || event.keyCode == UInt16(kVK_DownArrow),
-           window == nil || window?.firstResponder === self,
-           moveListItem(event.keyCode == UInt16(kVK_UpArrow) ? .up : .down) {
+           isFocusedEditor {
+            run(event.keyCode == UInt16(kVK_UpArrow) ? .moveUp : .moveDown)
+            return true
+        }
+        if flags == [.command], key == "d", isFocusedEditor {
+            run(.duplicate)
             return true
         }
         // Shift-Cmd-Delete: Delete Note. Never plain Cmd-Delete, which is the
@@ -190,6 +194,7 @@ extension ChecklistTextView {
         if item.action == #selector(toggleBold(_:)) { return !isSelectionInCode }
         if item.action == #selector(toggleItalic(_:)) { return !isSelectionInCode }
         if item.action == #selector(extractTextFromClipboardImage(_:)) { return true }
+        if item.action == #selector(runLineTool(_:)) { return LineTools.Tool(rawValue: item.tag).map(canRun) ?? false }
         return super.validateUserInterfaceItem(item)
     }
 

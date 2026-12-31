@@ -51,6 +51,20 @@ enum PaletteCommandID: String, CaseIterable {
     case collectClipboard = "edit.collectClipboard"
     case runLineCommand = "edit.runLineCommand"
 
+    // Lines
+    case duplicateLine = "lines.duplicate"
+    case moveLineUp = "lines.moveUp"
+    case moveLineDown = "lines.moveDown"
+    case sortLinesAscending = "lines.sortAscending"
+    case sortLinesDescending = "lines.sortDescending"
+    case removeDuplicateLines = "lines.removeDuplicates"
+    case removeBlankLines = "lines.removeBlank"
+    case trimSpaces = "lines.trimSpaces"
+    case joinLines = "lines.join"
+    case uppercase = "lines.uppercase"
+    case lowercase = "lines.lowercase"
+    case titleCase = "lines.titleCase"
+
     // Finding
     case find = "find.show"
     case findNext = "find.next"
@@ -176,6 +190,20 @@ struct PaletteCommand {
         .init(.collectClipboard, "Collect Clipboard", "⇧⌘K", ["copy", "capture", "gather", "append", "watch"],
               menuTitles: ["Collect Clipboard", "Stop Collecting Clipboard"]),
         .init(.runLineCommand, "Run Command on Line", "⌘↩", ["extension", "script", "execute"]),
+
+        // Lines
+        .init(.duplicateLine, "Duplicate Line", "⌘D", ["copy", "repeat", "clone", "selection"]),
+        .init(.moveLineUp, "Move Line Up", "⌃⌘↑", ["reorder", "item", "swap"]),
+        .init(.moveLineDown, "Move Line Down", "⌃⌘↓", ["reorder", "item", "swap"]),
+        .init(.sortLinesAscending, "Sort Lines A to Z", nil, ["order", "alphabetical", "ascending", "list", "arrange"]),
+        .init(.sortLinesDescending, "Sort Lines Z to A", nil, ["order", "alphabetical", "descending", "reverse", "list", "arrange"]),
+        .init(.removeDuplicateLines, "Remove Duplicate Lines", nil, ["delete", "unique", "dedupe", "repeated", "clean"]),
+        .init(.removeBlankLines, "Remove Blank Lines", nil, ["delete", "empty", "clean"]),
+        .init(.trimSpaces, "Trim Spaces", nil, ["whitespace", "strip", "leading", "trailing", "clean", "lines"]),
+        .init(.joinLines, "Join Lines", nil, ["merge", "combine", "one"]),
+        .init(.uppercase, "UPPERCASE", nil, ["change", "case", "capitals", "capitalise", "capitalize", "letters"]),
+        .init(.lowercase, "lowercase", nil, ["change", "case", "small", "letters"]),
+        .init(.titleCase, "Title Case", nil, ["change", "case", "capitals", "capitalise", "capitalize", "letters"]),
 
         // Finding
         .init(.find, "Find in Note…", "⌘F", ["search"], menuTitles: ["Find…"]),

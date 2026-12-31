@@ -91,6 +91,9 @@ final class NotesManager: ObservableObject {
     private var seenTimerSource: [UUID: String] = [:]
     /// Same role as `seenTimerSource`, for Pomodoro directives.
     private var seenPomodoroSource: [UUID: String] = [:]
+    /// Every timer and Pomodoro directive each note had when last looked at,
+    /// lowercased, so one that was already there is not taken for a new one.
+    private var knownCountdowns: [UUID: Set<String>] = [:]
     /// Reminders have no shared slot to fight over — any number can be
     /// pending at once, across any number of notes — so this tracks a *set*
     /// of directive-source strings per note rather than one. A source
@@ -491,6 +494,7 @@ final class NotesManager: ObservableObject {
         }
         seenTimerSource[noteID] = nil
         seenPomodoroSource[noteID] = nil
+        knownCountdowns[noteID] = nil
         seededNoteIDs.remove(noteID)
         forgetReminderState(for: noteID)
     }
@@ -901,10 +905,21 @@ final class NotesManager: ObservableObject {
     /// bigger feature, tracked separately in BACKLOG.md).
     private func evaluateTimer(in text: String, noteID: UUID) {
         let isCode = CodeBlock.isCodeMode(text, keyword: codeKeyword)
+        let known = knownCountdowns[noteID] ?? []
+        let current = isCode ? [] : countdowns(in: text)
+        knownCountdowns[noteID] = current.isEmpty ? nil : current
+        /// Lines were rearranged, or their case changed: this directive was in
+        /// the note already, and the one being counted still is.
+        func isRearranged(_ source: String, counting: String?) -> Bool {
+            guard let counting else { return false }
+            return known.contains(source.lowercased()) && current.contains(counting.lowercased())
+        }
         if !isCode, let cycle = Self.firstPomodoroDirective(in: text, keyword: pomodoroKeyword) {
             seenTimerSource[noteID] = nil
             // Already running, or already fired, this exact directive.
-            guard cycle.source != seenPomodoroSource[noteID] else { return }
+            guard cycle.source != seenPomodoroSource[noteID],
+                  !isRearranged(cycle.source, counting: seenPomodoroSource[noteID])
+            else { return }
             seenPomodoroSource[noteID] = cycle.source
             pomodoroCycle = cycle
             activePomodoroPhase = .work
@@ -937,12 +952,24 @@ final class NotesManager: ObservableObject {
             return
         }
         // Already running, or already fired, for this exact directive.
-        guard directive.source != seenTimerSource[noteID] else { return }
+        guard directive.source != seenTimerSource[noteID],
+              !isRearranged(directive.source, counting: seenTimerSource[noteID])
+        else { return }
         seenTimerSource[noteID] = directive.source
         activeTimerEnd = Date().addingTimeInterval(directive.duration)
         activePomodoroPhase = nil
         pomodoroCycle = nil
         activeTimerOwnerID = noteID
+    }
+
+    private func countdowns(in text: String) -> Set<String> {
+        let text = CodeFence.masked(text)
+        let ns = text as NSString
+        return [Self.timerRegex(keyword: timerKeyword), Self.pomodoroRegex(keyword: pomodoroKeyword)].reduce(into: []) { all, regex in
+            regex?.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
+                if let match { all.insert(ns.substring(with: match.range).lowercased()) }
+            }
+        }
     }
 
     /// A deterministic identifier for a given note's directive text, so a
@@ -1011,6 +1038,7 @@ final class NotesManager: ObservableObject {
         let isCode = CodeBlock.isCodeMode(text, keyword: codeKeyword)
         seenTimerSource[noteID] = isCode ? nil : Self.firstTimerDirective(in: text, keyword: timerKeyword)?.source
         seenPomodoroSource[noteID] = isCode ? nil : Self.firstPomodoroDirective(in: text, keyword: pomodoroKeyword)?.source
+        knownCountdowns[noteID] = isCode ? nil : countdowns(in: text)
         // Deliberately not scheduled here, only recorded as already seen:
         // if this text came from a previous session, whatever it already
         // scheduled either already fired or is still pending with the OS
@@ -1428,10 +1456,12 @@ final class NotesManager: ObservableObject {
         let isCode = CodeBlock.isCodeMode(note.text, keyword: codeKeyword)
         let timer = isCode ? nil : Self.firstTimerDirective(in: note.text, keyword: timerKeyword)?.source
         let pomodoro = isCode ? nil : Self.firstPomodoroDirective(in: note.text, keyword: pomodoroKeyword)?.source
+        let current = isCode ? [] : countdowns(in: note.text)
+        knownCountdowns[note.id] = current
+        // The one being counted may no longer be the first.
+        func still(_ counting: String?) -> String? { counting.flatMap { current.contains($0.lowercased()) ? $0 : nil } }
         if activeTimerOwnerID == note.id {
-            let isGone = activePomodoroPhase != nil
-                ? pomodoro != seenPomodoroSource[note.id]
-                : timer != seenTimerSource[note.id]
+            let isGone = still(activePomodoroPhase != nil ? seenPomodoroSource[note.id] : seenTimerSource[note.id]) == nil
             if isGone {
                 activeTimerEnd = nil
                 activePomodoroPhase = nil
@@ -1439,8 +1469,8 @@ final class NotesManager: ObservableObject {
                 activeTimerOwnerID = nil
             }
         }
-        seenTimerSource[note.id] = timer
-        seenPomodoroSource[note.id] = pomodoro
+        seenTimerSource[note.id] = still(seenTimerSource[note.id]) ?? timer
+        seenPomodoroSource[note.id] = still(seenPomodoroSource[note.id]) ?? pomodoro
         let reminders = Set(ReminderDirective.directives(in: note.text, keyword: reminderKeyword, codeKeyword: codeKeyword).map(\.source))
         let gone = (seenReminderSources[note.id] ?? []).subtracting(reminders)
         if !gone.isEmpty {
