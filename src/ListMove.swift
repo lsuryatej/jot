@@ -161,7 +161,8 @@ enum ListMove {
                     start += length + 1
                     continue
                 }
-                let isBlank = piece.trimmingCharacters(in: .whitespaces).isEmpty
+                // Newlines too: a Windows line ending leaves its return here.
+                let isBlank = piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let ordered = OrderedList.item(in: piece)
                 let isItem = !isBlank && (Checklist.item(in: piece) != nil
                     || ordered != nil

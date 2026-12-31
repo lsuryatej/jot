@@ -305,13 +305,19 @@ func runListMoveTests() {
 
     suite("in a code note a list item is just a line") {
         let view = makeTextView("code\n- a\n- b")
+        let provider = ListUndoProvider()
+        view.delegate = provider
+        view.allowsUndo = true
         view.codeKeyword = "code"
         view.setSelectedRange(caret(11))
         var handled = false
+        provider.manager.beginUndoGrouping()
         let movedNote = posts(.jotRequestMoveNoteUp) { handled = chord(view, kVK_UpArrow) }
+        provider.manager.endUndoGrouping()
         check(handled && !movedNote, "handled here")
         equal(view.string, "code\n- b\n- a", "the line moved")
-        equal(view.undoManager?.undoActionName ?? "Move Line", "Move Line", "as a line, not an item")
+        equal(provider.manager.undoActionName, "Move Line", "as a line, not an item")
+        view.delegate = nil
     }
 
     suite("one list move is one undo step") {

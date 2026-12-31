@@ -72,6 +72,18 @@ struct ReminderDirective: Equatable {
 /// that weekday's time has already passed today; "next <weekday>" always
 /// adds one more week on top of that.
 extension ReminderDirective {
+    /// `source` as what tells two reminders apart. Case is not part of it, so
+    /// changing the case of a line leaves its reminder as it was.
+    struct Key: Hashable {
+        let source: String
+        var folded: String { source.lowercased() }
+
+        static func == (a: Key, b: Key) -> Bool { a.folded == b.folded }
+        func hash(into hasher: inout Hasher) { hasher.combine(folded) }
+    }
+
+    var key: Key { Key(source: source) }
+
     /// Every reminder directive found in `text`, in the order they appear.
     /// Duplicate identical lines are folded into one directive — a real
     /// limitation, not an oversight: nothing about the matched text
@@ -99,15 +111,15 @@ extension ReminderDirective {
         let text = CodeFence.masked(text)
         let ns = text as NSString
         var results: [ReminderDirective] = []
-        var seenSources = Set<String>()
+        var seenSources = Set<Key>()
 
         regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
             guard let match else { return }
             let source = ns.substring(with: match.range(at: 0)).trimmingCharacters(in: .whitespaces)
-            guard !seenSources.contains(source) else { return }
+            guard !seenSources.contains(Key(source: source)) else { return }
             let phrase = ns.substring(with: match.range(at: 1))
             guard let fireDate = parseTimePhrase(phrase, now: now, calendar: calendar) else { return }
-            seenSources.insert(source)
+            seenSources.insert(Key(source: source))
             results.append(ReminderDirective(source: source, fireDate: fireDate))
         }
         return results

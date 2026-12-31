@@ -173,4 +173,94 @@ func runLineToolsWiringTests() {
         m.currentText = "pomodoro 50/10\npomodoro 25/5"
         equal(m.activeTimerEnd, end, "the same cycle goes on")
     }
+
+    suite("a timer typed above still starts when the note has the same one further down") {
+        let m = makeManager()
+        m.currentText = "5m timer"
+        m.currentText = "5m timer\n10m timer"
+        let end = m.activeTimerEnd!
+        m.currentText = "10m timer\n5m timer\n10m timer"
+        check(m.activeTimerEnd!.timeIntervalSince(end) > 200, "the ten minutes start")
+        let ten = m.activeTimerEnd
+        m.currentText = "10m timer\n5m timer"
+        equal(m.activeTimerEnd, ten, "removing its duplicate changes nothing")
+        m.currentText = "10m timer\n5m timer\n10m timer"
+        equal(m.activeTimerEnd, ten, "nor does undoing that")
+        m.timerDidFire()
+        m.currentText = "5m timer\n10m timer\n5m timer\n10m timer"
+        check(m.activeTimerEnd != nil, "and one typed after it rang starts too")
+    }
+
+    suite("deleting a counted line that is not the first starts nothing") {
+        let m = makeManager()
+        m.currentText = "5m timer"
+        m.currentText = "5m timer\n10m timer"
+        m.currentText = "10m timer\n5m timer"
+        m.currentText = "10m timer\n"
+        check(m.activeTimerEnd == nil && m.activeTimerOwnerID == nil, "stopped, and the ten minutes do not start")
+        m.currentText = "10m timer\nnotes"
+        check(m.activeTimerEnd == nil, "nor on the next edit")
+        m.currentText = "50m timer\nnotes"
+        check(m.activeTimerEnd != nil, "changing it starts it")
+
+        let p = makeManager()
+        p.currentText = "pomodoro 25/5"
+        p.currentText = "pomodoro 25/5\npomodoro 50/10"
+        p.currentText = "pomodoro 50/10\npomodoro 25/5"
+        p.currentText = "pomodoro 50/10"
+        check(p.activeTimerEnd == nil && p.activePomodoroPhase == nil, "the same for a Pomodoro")
+    }
+
+    suite("changing another keyword keeps track of the timer being counted") {
+        for change in [{ $0.reminderKeywordDidChange(to: "nudge") }, { $0.codeKeywordDidChange(to: "src") }] as [(NotesManager) -> Void] {
+            let p = makeManager()
+            p.currentText = "pomodoro 25/5"
+            p.currentText = "pomodoro 25/5\npomodoro 50/10"
+            p.currentText = "pomodoro 50/10\npomodoro 25/5"
+            let end = p.activeTimerEnd
+            change(p)
+            p.currentText = "pomodoro 50/10\npomodoro 25/5\n"
+            equal(p.activeTimerEnd, end, "still counting")
+            p.currentText = "pomodoro 50/10\n"
+            check(p.activeTimerEnd == nil, "and stops with its own line")
+
+            let t = makeManager()
+            t.currentText = "5m timer"
+            t.currentText = "5m timer\n10m timer"
+            t.currentText = "10m timer\n5m timer"
+            change(t)
+            t.currentText = "10m timer\n"
+            check(t.activeTimerEnd == nil, "a plain timer too")
+        }
+    }
+
+    // MARK: - Reminders
+
+    suite("changing the case of a reminder keeps its time") {
+        let scheduler = SpyReminderScheduler()
+        let m = makeManager(reminderScheduler: scheduler)
+        m.currentText = "remind in 1 hour"
+        m.reminderConfirmation = nil
+        m.currentText = "REMIND IN 1 HOUR"
+        m.currentText = "remind in 1 hour"
+        m.currentText = "Remind In 1 Hour"
+        equal(scheduler.scheduled.count, 1, "scheduled once")
+        check(scheduler.cancelled.isEmpty && m.reminderConfirmation == nil, "nothing cancelled, nothing announced")
+        m.currentText = "Remind In 2 Hours"
+        equal(scheduler.scheduled.count, 2, "another time is another reminder")
+        equal(scheduler.cancelled, [scheduler.scheduled[0].identifier], "in place of the first")
+    }
+
+    suite("a reminder whose case changed is still cancelled after a relaunch") {
+        let scheduler = SpyReminderScheduler()
+        let note = Note(text: "Remind tomorrow 9am")
+        let first = makeManager(seed: [""], reminderScheduler: scheduler)
+        first.currentText = note.text
+        let second = SpyReminderScheduler()
+        let m = makeManager(seed: ["REMIND TOMORROW 9AM"], reminderScheduler: second)
+        m.currentText = ""
+        func tail(_ identifier: String) -> String { String(identifier.dropFirst(reminderIdentifierPrefix.count + 36)) }
+        check(second.cancelled.map(tail).contains(tail(scheduler.scheduled[0].identifier)), "by the identifier it was scheduled with")
+        check(second.cancelled.contains { $0.hasSuffix("-REMIND TOMORROW 9AM") }, "and by the one Jot 2.0 would have used")
+    }
 }

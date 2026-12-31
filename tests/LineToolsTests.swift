@@ -184,6 +184,15 @@ func runLineToolsTests() {
         equal(after(.duplicate, "```\nx‸\n```"), "```\nx\nx‸\n```", "one line of code")
         equal(after(.duplicate, "‸```\nx\n```"), "```\nx\n```\n‸```\nx\n```", "or the whole block from its first line")
         equal(after(.duplicate, "a\n‸\nb"), "a\n\n‸\nb", "a blank line")
+        equal(after(.duplicate, "⟦list\nb⟧"), "list\nb\n⟦b⟧", "only the copy is selected when the keyword was too")
+    }
+
+    suite("a duplicated parent has its own numbered list") {
+        equal(after(.duplicate, "1. p‸\n    1. a\n    2. b\n2. n"),
+              "1. p\n    1. a\n    2. b\n2. p‸\n    1. a\n    2. b\n3. n", "the nested one starts again, the outer one counts on")
+        equal(after(.duplicate, "- p‸\n    3. a\n        1. x\n    4. b"),
+              "- p\n    3. a\n        1. x\n    4. b\n- p‸\n    3. a\n        1. x\n    4. b", "from its own first number, at every depth")
+        equal(after(.duplicate, "1. p\n    1. a‸\n    2. b"), "1. p\n    1. a\n    2. a‸\n    3. b", "a nested item alone counts on")
     }
 
     // MARK: - Move
@@ -262,6 +271,11 @@ func runLineToolsTests() {
         equal(after(.join, "⟦a\r\nb⟧"), "⟦a b⟧", "joined")
         equal(after(.sortAscending, "‸b\r\na"), "a\r\n‸b", "a last line without one gets one when it moves up")
         equal(after(.duplicate, "a\r\nb‸"), "a\r\nb\r\nb‸", "duplicated")
+        equal(run(.sortAscending, "b\r\n\r\na"), .unchanged(message: "Already sorted"), "a blank line still divides")
+        equal(run(.sortAscending, "```\r\n⟦d\r\n\r\nc⟧\r\n```"), .unchanged(message: "Already sorted"), "in code too")
+        equal(after(.sortAscending, "```\n⟦d\nc\n\nb\na⟧\n```"), "```\n⟦c\nd\n\na\nb⟧\n```", "whatever the line endings")
+        equal(message(.removeDuplicates, "```\n⟦a\n\nb\n\nc⟧\n```"), "No duplicate lines", "blank lines in code are not duplicates")
+        equal(message(.removeDuplicates, "a\r\n\r\nb\r\n\r\nc"), "No duplicate lines", "and is not a duplicate")
         equal(after(.trimSpaces, "⟦a  \r\nb⟧"), "⟦a\r\nb⟧", "trimmed")
     }
 

@@ -147,6 +147,11 @@ enum LineTools {
             lines[line].isBlank || fences[line] != nil || isHeading(line) || isRule(line)
         }
 
+        /// In code only a blank line does. `Line.isBlank` is never true there.
+        private func isFixed(_ line: Int, isPlain: Bool) -> Bool {
+            isPlain ? texts[line].allSatisfy(\.isWhitespace) : isDivider(line)
+        }
+
         // MARK: Which lines
 
         private func touched(_ selection: NSRange) -> ClosedRange<Int> {
@@ -229,7 +234,7 @@ enum LineTools {
             }
             var line = scope.lines.lowerBound
             while line <= scope.lines.upperBound {
-                if scope.isPlain ? lines[line].isBlank : isDivider(line) {
+                if isFixed(line, isPlain: scope.isPlain) {
                     finishRun()
                     sorted.append(line)
                     line += 1
@@ -266,7 +271,7 @@ enum LineTools {
                 var seen = Set<String>()
                 var line = range.lowerBound
                 while line <= range.upperBound {
-                    let isFixed = scope.isPlain ? lines[line].isBlank : isDivider(line)
+                    let isFixed = isFixed(line, isPlain: scope.isPlain)
                     let unit = line...(scope.isPlain || isFixed ? line : min(end(of: line), range.upperBound))
                     if isFixed || (!scope.isPlain && body(line).allSatisfy(\.isWhitespace)) || seen.insert(identity(unit, isPlain: scope.isPlain)).inserted {
                         kept.append(Row(text: texts[line], origin: line))
@@ -526,7 +531,8 @@ enum LineTools {
                 let line = doc.lineIndex(containing: location)
                 guard let index = all.firstIndex(where: { $0.origin == line && $0.isCopy == inCopy }) else {
                     // Its line is gone: the next one that is left.
-                    let next = all.indices.filter { all[$0].origin > line }.min { all[$0].origin < all[$1].origin }
+                    let next = all.indices.filter { all[$0].origin > line && all[$0].isCopy == inCopy }
+                        .min { all[$0].origin < all[$1].origin }
                     return next.map { starts[$0] } ?? total
                 }
                 let row = all[index]
@@ -560,18 +566,26 @@ enum LineTools {
             guard !isCode else { return all }
             var groupOf: [Int: Int] = [:]
             var next: [Int: Int] = [:]
+            // A list under an item that was duplicated is a list of its own.
+            var nextInCopy: [Int: Int] = [:]
             for line in lines.indices where lines[line].ordered != nil && groupOf[line] == nil {
                 guard let group = doc.group(containing: line) else { continue }
                 let start = doc.sequentialStart(of: group)
                 for unit in group.units { groupOf[unit.head] = line }
                 next[line] = start
+                nextInCopy[line] = start
             }
             guard !next.isEmpty else { return all }
+            let copied = Set(all.filter(\.isCopy).map(\.origin))
             return all.map { row in
-                guard let group = groupOf[row.origin], let number = next[group],
-                      let item = OrderedList.item(in: row.text)
-                else { return row }
-                next[group] = OrderedList.number(after: number)
+                guard let group = groupOf[row.origin], let item = OrderedList.item(in: row.text) else { return row }
+                let isOwnList = row.isCopy && owner(of: row.origin).map(copied.contains) == true
+                guard let number = isOwnList ? nextInCopy[group] : next[group] else { return row }
+                if isOwnList {
+                    nextInCopy[group] = OrderedList.number(after: number)
+                } else {
+                    next[group] = OrderedList.number(after: number)
+                }
                 guard item.number != number else { return row }
                 var row = row
                 let marker = "\(number)."
