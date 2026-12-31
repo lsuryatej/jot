@@ -89,6 +89,19 @@ final class SystemReminderScheduler: ReminderScheduling {
 
     func cancel(identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.getPendingNotificationRequests { pending in
+            let earlier = Self.earlierIdentifiers(of: identifiers, in: pending.map(\.identifier))
+            if !earlier.isEmpty { center.removePendingNotificationRequests(withIdentifiers: earlier) }
+        }
+    }
+
+    /// Jot 2.0 kept the case of the line in the identifier, and the line may
+    /// have changed case since. Leaves out the identifiers themselves: by the
+    /// time the pending ones are known, one may have been scheduled again.
+    static func earlierIdentifiers(of identifiers: [String], in pending: [String]) -> [String] {
+        let folded = Set(identifiers.map { $0.lowercased() })
+        return pending.filter { folded.contains($0.lowercased()) && !identifiers.contains($0) }
     }
 }

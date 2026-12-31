@@ -13,6 +13,20 @@ private final class LineUndoProvider: NSObject, NSTextViewDelegate {
     func undoManager(for view: NSTextView) -> UndoManager? { manager }
 }
 
+/// Passes the text on, as the editor's own delegate does.
+private final class NoteEditing: NSObject, NSTextViewDelegate {
+    let notes: NotesManager
+    let undo = UndoManager()
+    init(_ notes: NotesManager) {
+        self.notes = notes
+        undo.groupsByEvent = false
+    }
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
+    func textDidChange(_ notification: Notification) {
+        notes.currentText = (notification.object as? NSTextView)?.string ?? ""
+    }
+}
+
 private func press(_ view: ChecklistTextView, _ characters: String, _ modifiers: NSEvent.ModifierFlags, keyCode: Int = 0) -> Bool {
     view.performKeyEquivalent(with: NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
@@ -191,6 +205,34 @@ func runLineToolsWiringTests() {
         check(m.activeTimerEnd != nil, "and one typed after it rang starts too")
     }
 
+    suite("undoing the deletion of another timer's line does not start it") {
+        let m = makeManager()
+        m.currentText = "5m timer"
+        m.currentText = "5m timer\n10m timer"
+        m.currentText = "10m timer\n5m timer"
+        let end = m.activeTimerEnd
+        let editing = NoteEditing(m)
+        let view = makeTextView(m.currentText)
+        view.delegate = editing
+        view.allowsUndo = true
+        editing.undo.beginUndoGrouping()
+        view.insertText("", replacementRange: NSRange(location: 0, length: 10))
+        editing.undo.endUndoGrouping()
+        equal(m.currentText, "5m timer", "deleted")
+        editing.undo.undo()
+        equal(m.currentText, "10m timer\n5m timer", "put back")
+        equal(m.activeTimerEnd, end, "still the same countdown")
+        editing.undo.redo()
+        editing.undo.undo()
+        equal(m.activeTimerEnd, end, "and after redo and undo")
+        editing.undo.redo()
+        editing.undo.beginUndoGrouping()
+        view.insertText("10m timer\n", replacementRange: NSRange(location: 0, length: 0))
+        editing.undo.endUndoGrouping()
+        check(m.activeTimerEnd != end, "typing it again starts it")
+        view.delegate = nil
+    }
+
     suite("deleting a counted line that is not the first starts nothing") {
         let m = makeManager()
         m.currentText = "5m timer"
@@ -253,14 +295,28 @@ func runLineToolsWiringTests() {
 
     suite("a reminder whose case changed is still cancelled after a relaunch") {
         let scheduler = SpyReminderScheduler()
-        let note = Note(text: "Remind tomorrow 9am")
         let first = makeManager(seed: [""], reminderScheduler: scheduler)
-        first.currentText = note.text
+        first.currentText = "Remind tomorrow 9am"
         let second = SpyReminderScheduler()
         let m = makeManager(seed: ["REMIND TOMORROW 9AM"], reminderScheduler: second)
         m.currentText = ""
         func tail(_ identifier: String) -> String { String(identifier.dropFirst(reminderIdentifierPrefix.count + 36)) }
         check(second.cancelled.map(tail).contains(tail(scheduler.scheduled[0].identifier)), "by the identifier it was scheduled with")
-        check(second.cancelled.contains { $0.hasSuffix("-REMIND TOMORROW 9AM") }, "and by the one Jot 2.0 would have used")
+    }
+
+    suite("a reminder Jot 2.0 scheduled is cancelled whatever its case was") {
+        // 2.0 scheduled "Remind tomorrow 9am" with its case. Since then the
+        // line was changed to capitals and Jot reopened, so nothing in the
+        // note says what the case was.
+        let scheduler = SpyReminderScheduler()
+        let m = makeManager(seed: ["REMIND TOMORROW 9AM"], reminderScheduler: scheduler)
+        let prefix = reminderIdentifierPrefix + m.notes[0].id.uuidString
+        m.currentText = "REMIND TOMORROW 10AM"
+        let pending = ["\(prefix)-Remind tomorrow 9am", "\(prefix)-remind tomorrow 10am", "\(prefix)-remind friday noon",
+                       "\(reminderIdentifierPrefix)\(UUID().uuidString)-Remind tomorrow 9am"]
+        equal(SystemReminderScheduler.earlierIdentifiers(of: scheduler.cancelled, in: pending), [pending[0]],
+              "that one, not the new one, another reminder or another note's")
+        equal(SystemReminderScheduler.earlierIdentifiers(of: ["\(prefix)-remind tomorrow 9am"], in: ["\(prefix)-remind tomorrow 9am"]), [],
+              "one scheduled again since is left alone")
     }
 }
