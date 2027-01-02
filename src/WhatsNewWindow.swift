@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Draws `WhatsNew`'s items in a small window of its own. The rules for when
+/// Draws `WhatsNew`'s releases in a small window of its own. The rules for when
 /// it appears live in `WhatsNew`; this file is left out of the headless test
 /// binary, like the other windows.
 @MainActor
@@ -11,22 +11,21 @@ final class WhatsNewWindowController: NSObject, NSWindowDelegate {
 
     /// What to show if this launch is the first of a new feature version,
     /// recorded as seen as it's decided.
-    static func consume(defaults: UserDefaults) -> (items: [WhatsNew.Item], version: String)? {
+    static func consume(defaults: UserDefaults) -> [WhatsNew.Release]? {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        guard let items = WhatsNew.consume(defaults: defaults, appVersion: version) else { return nil }
-        return (items, WhatsNew.featureVersion(of: version) ?? version)
+        return WhatsNew.consume(defaults: defaults, appVersion: version)
     }
 
-    static func show(items: [WhatsNew.Item], version: String) {
+    static func show(_ releases: [WhatsNew.Release]) {
         current?.window.close()
-        let controller = WhatsNewWindowController(items: items, version: version)
+        let controller = WhatsNewWindowController(releases)
         current = controller
         NSApp.activate(ignoringOtherApps: true)
         controller.window.center()
         controller.window.makeKeyAndOrderFront(nil)
     }
 
-    private init(items: [WhatsNew.Item], version: String) {
+    private init(_ releases: [WhatsNew.Release]) {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -43,7 +42,10 @@ final class WhatsNewWindowController: NSObject, NSWindowDelegate {
         window.level = .floating
         window.delegate = self
 
-        let root = WhatsNewView(items: items, version: version) { [weak self] in
+        // More than one release can be taller than a small screen.
+        let tallest = min(520, (NSScreen.main?.visibleFrame.height ?? 800) - 240)
+        let height = NSHostingView(rootView: WhatsNewList(releases: releases)).fittingSize.height
+        let root = WhatsNewView(releases: releases, scrollHeight: height > tallest ? tallest : nil) { [weak self] in
             self?.window.close()
         }
         let hosting = NSHostingView(rootView: root)
@@ -69,14 +71,15 @@ final class WhatsNewWindowController: NSObject, NSWindowDelegate {
 }
 
 private struct WhatsNewView: View {
-    let items: [WhatsNew.Item]
-    let version: String
+    let releases: [WhatsNew.Release]
+    /// Nil when the whole list fits.
+    let scrollHeight: CGFloat?
     let dismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("New in Jot \(version)")
+                Text("New in Jot \(releases.first?.version ?? "")")
                     .font(.system(size: 22, weight: .semibold))
                 Text("A quick look at what changed since your last version.")
                     .font(.system(size: 13))
@@ -84,26 +87,27 @@ private struct WhatsNewView: View {
             }
             .padding(.bottom, 22)
 
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(items, id: \.title) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 22, alignment: .center)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title)
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(item.detail)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
+            if let scrollHeight {
+                ScrollView { WhatsNewList(releases: releases).padding(.bottom, 36) }
+                    .frame(height: scrollHeight)
+                    // Cut off between two items, the list would look complete.
+                    .mask(VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 36)
+                    })
+                    // The scroller sits in the margin, not over the text.
+                    .padding(.trailing, -24)
+            } else {
+                WhatsNewList(releases: releases)
             }
 
             HStack {
+                if scrollHeight != nil {
+                    Text("Scroll for more")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Got It", action: dismiss)
                     .keyboardShortcut(.defaultAction)
@@ -115,5 +119,40 @@ private struct WhatsNewView: View {
         .padding(.top, 40)
         .padding(.bottom, 24)
         .frame(width: 460)
+    }
+}
+
+private struct WhatsNewList: View {
+    let releases: [WhatsNew.Release]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(releases, id: \.version) { release in
+                if release.version != releases.first?.version {
+                    Text("From Jot \(release.version)")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.top, 10)
+                }
+                ForEach(release.items, id: \.title, content: row)
+            }
+        }
+        .frame(width: 396, alignment: .leading)
+    }
+
+    private func row(_ item: WhatsNew.Item) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22, alignment: .center)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(item.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

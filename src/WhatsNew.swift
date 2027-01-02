@@ -15,6 +15,12 @@ enum WhatsNew {
         let detail: String
     }
 
+    struct Release: Equatable {
+        /// "2.1"
+        let version: String
+        let items: [Item]
+    }
+
     /// The defaults key holding the last feature version the window was
     /// decided for, shown or not.
     static let lastSeenKey = "whatsNewLastSeenVersion"
@@ -28,6 +34,20 @@ enum WhatsNew {
     /// Release notes by feature version. A feature release with no entry here
     /// shows nothing.
     static let releases: [String: [Item]] = [
+        "2.1": [
+            Item(symbol: "text.badge.checkmark",
+                 title: "Clean up pasted text",
+                 detail: "Sort lines, remove duplicates or blank lines, trim spaces, join lines and change case, all from \u{2318}K."),
+            Item(symbol: "plus.square.on.square",
+                 title: "Duplicate a line  \u{2318}D",
+                 detail: "Copies the current line, or every selected line, just below."),
+            Item(symbol: "arrow.up.arrow.down",
+                 title: "Move any line  \u{2303}\u{2318}\u{2191}  \u{2303}\u{2318}\u{2193}",
+                 detail: "These keys used to move list items only."),
+            Item(symbol: "timer",
+                 title: "Steadier timers and reminders",
+                 detail: "Moving lines around no longer starts a timer, and changing the case of a reminder keeps its time."),
+        ],
         "2.0": [
             Item(symbol: "command",
                  title: "Command palette  \u{2318}K",
@@ -101,20 +121,28 @@ enum WhatsNew {
         return false
     }
 
-    /// The items to show on this launch, or nil.
-    static func itemsToShow(appVersion: String, lastSeen: String?, notesExistedAtLaunch: Bool) -> [Item]? {
-        guard let current = featureVersion(of: appVersion),
-              let items = releases[current], !items.isEmpty else { return nil }
+    /// What to show on this launch, newest first, or nil. Someone who skipped
+    /// a release sees that one too: going from 1.7 to 2.1 is how most people
+    /// learn that their notes became files in 2.0.
+    static func toShow(appVersion: String, lastSeen: String?, notesExistedAtLaunch: Bool) -> [Release]? {
+        guard let current = featureVersion(of: appVersion), releases[current]?.isEmpty == false else { return nil }
         if let lastSeen {
-            return isNewer(current, than: lastSeen) ? items : nil
+            guard isNewer(current, than: lastSeen) else { return nil }
+        } else if !notesExistedAtLaunch {
+            return nil
         }
-        return notesExistedAtLaunch ? items : nil
+        return releases
+            .filter { version, items in
+                !items.isEmpty && !isNewer(version, than: current) && lastSeen.map { isNewer(version, than: $0) } != false
+            }
+            .map { Release(version: $0.key, items: $0.value) }
+            .sorted { isNewer($0.version, than: $1.version) }
     }
 
     /// Decides for this launch and records the decision, so the window
     /// appears at most once per feature version whatever happens next.
-    static func consume(defaults: UserDefaults, appVersion: String) -> [Item]? {
-        let items = itemsToShow(
+    static func consume(defaults: UserDefaults, appVersion: String) -> [Release]? {
+        let missed = toShow(
             appVersion: appVersion,
             lastSeen: defaults.string(forKey: lastSeenKey),
             notesExistedAtLaunch: notesExistedAtLaunch
@@ -125,6 +153,6 @@ enum WhatsNew {
                 defaults.set(current, forKey: lastSeenKey)
             }
         }
-        return items
+        return missed
     }
 }

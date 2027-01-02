@@ -1,24 +1,35 @@
 import Foundation
 
 func runWhatsNewTests() {
-    let items = WhatsNew.releases["1.7"]
+    let items = WhatsNew.releases["1.7"].map { [WhatsNew.Release(version: "1.7", items: $0)] }
 
     suite("WhatsNew: when the window shows") {
         check(items?.isEmpty == false, "1.7 has release notes")
-        equal(WhatsNew.itemsToShow(appVersion: "1.7.0", lastSeen: nil, notesExistedAtLaunch: true), items,
+        equal(WhatsNew.toShow(appVersion: "1.7.0", lastSeen: nil, notesExistedAtLaunch: true), items,
               "updating from 1.6 or older (notes exist, nothing recorded) shows it")
-        equal(WhatsNew.itemsToShow(appVersion: "1.7.0", lastSeen: nil, notesExistedAtLaunch: false), nil,
+        equal(WhatsNew.toShow(appVersion: "1.7.0", lastSeen: nil, notesExistedAtLaunch: false), nil,
               "a fresh install doesn't")
-        equal(WhatsNew.itemsToShow(appVersion: "1.7.0", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
+        equal(WhatsNew.toShow(appVersion: "1.7.0", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
               "already seen for 1.7")
-        equal(WhatsNew.itemsToShow(appVersion: "1.7.2", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
+        equal(WhatsNew.toShow(appVersion: "1.7.2", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
               "a patch release doesn't show it again")
-        equal(WhatsNew.itemsToShow(appVersion: "1.7.0", lastSeen: "1.6", notesExistedAtLaunch: true), items,
+        equal(WhatsNew.toShow(appVersion: "1.7.0", lastSeen: "1.6", notesExistedAtLaunch: true), items,
               "an older recorded version shows it")
-        equal(WhatsNew.itemsToShow(appVersion: "1.9.0", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
+        equal(WhatsNew.toShow(appVersion: "1.9.0", lastSeen: "1.7", notesExistedAtLaunch: true), nil,
               "a feature version with no notes shows nothing")
-        equal(WhatsNew.itemsToShow(appVersion: "garbage", lastSeen: nil, notesExistedAtLaunch: true), nil,
+        equal(WhatsNew.toShow(appVersion: "garbage", lastSeen: nil, notesExistedAtLaunch: true), nil,
               "an unreadable version shows nothing")
+    }
+
+    suite("WhatsNew: a release that was skipped is shown too") {
+        func versions(_ app: String, _ lastSeen: String?) -> [String]? {
+            WhatsNew.toShow(appVersion: app, lastSeen: lastSeen, notesExistedAtLaunch: true)?.map(\.version)
+        }
+        equal(versions("2.1.0", "2.0"), ["2.1"], "only the new one after 2.0")
+        equal(versions("2.1.0", "1.7"), ["2.1", "2.0"], "2.0 as well when coming from 1.7, newest first")
+        equal(versions("2.1.0", nil), ["2.1", "2.0", "1.7"], "everything from before there was a window")
+        equal(versions("2.0.0", "1.7"), ["2.0"], "never one newer than the app")
+        equal(versions("2.1.1", "2.1"), nil, "nothing for a patch")
     }
 
     suite("WhatsNew: versions") {

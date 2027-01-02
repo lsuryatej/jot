@@ -682,7 +682,8 @@ otherwise it offers **Check for Updates…** to look right now.
   the install command again also updates in place.
 
 The first launch after a feature update (2.0, 2.1, not 2.0.1) shows a short
-"New in Jot" window listing what changed. A fresh install skips it.
+"New in Jot" window listing what changed, including any feature update you
+skipped. A fresh install doesn't show it.
 
 ## Building from source
 
